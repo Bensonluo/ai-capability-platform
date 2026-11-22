@@ -1,0 +1,44 @@
+# APISIX + ingress-controller helm values（§0/§7：能力线网关，与 New API 分工）
+# 安装：
+#   helm repo add apisix https://charts.apiseven.com && helm repo update
+#   helm install apisix apisix/apisix -n cap-platform -f deploy/40-apisix-values.yaml
+#
+# 关键点：
+# - ingress-controller 开启：控制面只写 ApisixRoute/ApisixConsumer CR，翻译成 APISIX 配置
+# - key-auth / limit-count / limit-conn / proxy-rewrite 均为 APISIX 默认 bundled 插件，
+#   无需改 config.plugin 列表（k3d spike #1 会实测确认）
+# - dashboard 关闭（V1 用 admin API + CRD 足够）
+ingress-controller:
+  enabled: true
+  config:
+    apisix:
+      serviceName: apisix-admin
+      serviceNamespace: cap-platform
+    # 监听所有 namespace 的 ApisixRoute（能力服务都在 cap-platform）
+    watchNamespace: ""
+    # spike #1 排障固化：默认 20m 会让重启后首扫推迟 20 分钟，排障/开发不可接受
+    # （生产可回调）。键名与 chart 渲染出的 configmap 字段一致（snake_case）。
+    init_sync_delay: 5s
+    # 同步周期：ADC 全量比对频次（默认 1m，够用）；排障时可临时调小
+    sync_period: 1m
+  # 排障利器：manager debug API（9092 /debug），一步分清「翻译空」还是「推送挂」
+  # （spike #1 实测）。生产可关。启用方式：set controller.enableServer=true
+  # controller:
+  #   enableServer: true
+
+gateway:
+  type: ClusterIP          # 对外经 NodePort/LB/ingress，按环境改
+  http:
+    enabled: true
+    servicePort: 80
+
+dashboard:
+  enabled: false
+
+# etcd：V1 单机部署（§7）——1 副本够用；chart 默认 3 副本带反亲和，单节点集群调度不上
+etcd:
+  replicaCount: 1
+
+admin:
+  allow:
+    - 0.0.0.0/0            # V1 内网；生产收窄到控制面 Pod 网段

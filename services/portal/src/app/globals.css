@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  @apply bg-paper text-ink antialiased;
+}
+
+/* 质量地板：全局键盘焦点环（工作色）+ 选区洗色 + reduced-motion */
+:focus-visible {
+  outline: 2px solid #16645a;
+  outline-offset: 2px;
+}
+
+::selection {
+  background: #bfdad5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 响应式（§12-⑦）：导航横滑行隐藏滚动条 —— 滚动条会占高度顶掉贴边下划线，
+   且默认样式在窄屏视觉嘈杂；滑动暗示由内容截断自然提供 */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

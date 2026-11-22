@@ -1,0 +1,62 @@
+[
+  {
+    "image": "bank_slip_00.png",
+    "doc_type": "bank_slip",
+    "quality": "normal",
+    "fields": {
+      "trade_date": "2026-04-10",
+      "payer": "仁和堂医药连锁有限公司",
+      "payee": "华东医药销售有限公司",
+      "total_amount": "240.71",
+      "serial_no": "202604105694734214517274"
+    }
+  },
+  {
+    "image": "bank_slip_01.png",
+    "doc_type": "bank_slip",
+    "quality": "normal",
+    "fields": {
+      "trade_date": "2026-11-12",
+      "payer": "康泰医药科技有限公司",
+      "payee": "国药控股大药房有限公司",
+      "total_amount": "1214.58",
+      "serial_no": "202611126505658732186645"
+    }
+  },
+  {
+    "image": "bank_slip_02.png",
+    "doc_type": "bank_slip",
+    "quality": "normal",
+    "fields": {
+      "trade_date": "2026-08-22",
+      "payer": "康泰医药科技有限公司",
+      "payee": "国药控股大药房有限公司",
+      "total_amount": "1997.55",
+      "serial_no": "202608224364159096627856"
+    }
+  },
+  {
+    "image": "bank_slip_03.png",
+    "doc_type": "bank_slip",
+    "quality": "normal",
+    "fields": {
+      "trade_date": "2026-04-12",
+      "payer": "仁和堂医药连锁有限公司",
+      "payee": "华东医药销售有限公司",
+      "total_amount": "119.56",
+      "serial_no": "202604121891107302299120"
+    }
+  },
+  {
+    "image": "bank_slip_04.png",
+    "doc_type": "bank_slip",
+    "quality": "low",
+    "fields": {
+      "trade_date": "2026-06-28",
+      "payer": "康泰医药科技有限公司",
+      "payee": "国药控股大药房有限公司",
+      "total_amount": "1005.43",
+      "serial_no": "202606287313716314348929"
+    }
+  }
+]

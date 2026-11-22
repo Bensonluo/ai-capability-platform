@@ -1,0 +1,42 @@
+# llm-demo 能力契约 —— 流式文本生成样例(交互模式三件套之 stream)。
+apiVersion: capability.factory/v1
+kind: AtomicCapability
+metadata:
+  id: llm-demo
+  displayName: 问答助手(流式)
+  version: 0.1.0
+  owner: platform-team
+  description: >
+    流式文本问答样例:输入 prompt,逐帧返回增量文本(打字机效果)。
+    确定性 mock 内核(接 vLLM 真模型后契约不变,interaction=stream 不变)。
+    交互模式 = stream(SSE/NDJSON),计量按帧数(token_count)。
+spec:
+  category: llm
+  interaction: stream
+  contract:
+    openapi: auto-generated
+    entrypoint: service:CapabilityService
+    requestModel: schemas:LlmDemoRequest
+  kernel:
+    entrypoint: kernel.llm_demo:LlmDemo
+  pricing:
+    token_count: 0.002
+  metering:
+    dimensions:
+      - name: token_count
+        unit: 帧
+        extractor: stream_frames   # service.py 流式端点:按帧数计量(push 侧流末统计)
+  sla:
+    tier: standard
+    p99_ms: 3000
+    availability: 0.99
+  runtime:
+    workers: 1
+    maxConcurrency: 8
+    trafficConcurrency: 32
+    timeoutSeconds: 30
+    batching:
+      enabled: false   # 流式生成天然不支持批量(逐帧产出),BATCHING.md §5 正常状态
+    observability:
+      recordSampleRate: 0
+      logLevel: INFO

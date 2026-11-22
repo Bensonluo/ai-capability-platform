@@ -1,0 +1,45 @@
+# asr-demo 能力契约 —— 平台按此文件纳管(注册中心数据源)。
+# 由 tools/cap.py init 生成;五个区块(契约/计量/SLA/运行时/可观测)按 HANDOFF 如实填写。
+apiVersion: capability.factory/v1
+kind: AtomicCapability
+metadata:
+  id: asr-demo
+  displayName: 语音转写(样例)
+  version: 0.1.0
+  implementation: mock
+  owner: platform-team
+  description: >
+    语音转写样例(骨架):上传音频,转写为文字。由 cap CLI 生成,算法团队接入真实 ASR 模型后替换 mock 内核。
+spec:
+  category: asr
+  interaction: sync
+  contract:
+    openapi: auto-generated
+    entrypoint: service:CapabilityService
+    requestModel: schemas:DetectRequest
+    responseModel: schemas:DetectResponse
+  kernel:
+    entrypoint: kernel.asr_demo:Detect
+  # material_types: []   # §13 检查点引擎预留:按材料类型选能力(文档类能力填写)
+  metering:
+    dimensions:
+      - name: image_count   # TODO:换成业务计量维度(按张/页/音频秒/token…)
+        unit: 张
+        extractor: image_count
+  sla:
+    tier: standard
+    p99_ms: 800
+    availability: 0.99
+  runtime:
+    workers: 2
+    maxConcurrency: 8
+    trafficConcurrency: 64
+    timeoutSeconds: 15
+    batching:
+      enabled: false
+      maxBatch: 16
+      maxDelayMs: 50
+      maxQueue: 256
+    observability:
+      recordSampleRate: 0.1
+      logLevel: INFO

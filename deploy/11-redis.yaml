@@ -1,0 +1,35 @@
+# Redis —— V1 仅作网关插件计数存储（limit-count 的 redis policy 用集群级计数；
+# local policy 单 Pod 计数，多副本会各算各的）。控制面本体 V1 不依赖。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: cap-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{ containerPort: 6379 }]
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: cap-platform
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379 }]

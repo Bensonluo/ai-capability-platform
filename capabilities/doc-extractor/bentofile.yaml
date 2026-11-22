@@ -1,0 +1,13 @@
+service: "service:CapabilityService"
+labels:
+  owner: platform-team
+  capability: doc-extractor
+include:
+  - "*.py"
+  - "kernel/*.py"
+  - "framework/*.py"
+  - "capability.yaml"
+python:
+  requirements_txt: "requirements.txt"
+docker:
+  dockerfile_template: "Dockerfile"

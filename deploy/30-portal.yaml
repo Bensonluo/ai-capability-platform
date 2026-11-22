@@ -1,0 +1,42 @@
+# Portal —— SSR 走集群内 control-plane ClusterIP；浏览器经网关/ingress 进来
+# 镜像构建（构建期烧 NEXT_PUBLIC_*）：
+#   docker build --build-arg NEXT_PUBLIC_CONTROL_PLANE_URL=https://cap.example.com \
+#     -t cap-portal:dev services/portal
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portal
+  namespace: cap-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: portal }
+  template:
+    metadata:
+      labels: { app: portal }
+    spec:
+      containers:
+        - name: portal
+          image: cap-portal:dev
+          ports: [{ containerPort: 8200 }]
+          env:
+            # SSR fetch：集群内直达控制面（不经网关，避免自环）
+            - { name: CAP_CONTROL_PLANE_INTERNAL, value: "http://control-plane:8100" }
+            # playground 在线调用 → 网关
+            - { name: CAP_GATEWAY_URL, value: "http://apisix-gateway:80" }
+          readinessProbe:
+            httpGet: { path: /catalog, port: 8200 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal
+  namespace: cap-platform
+spec:
+  selector: { app: portal }
+  ports: [{ port: 8200, targetPort: 8200 }]

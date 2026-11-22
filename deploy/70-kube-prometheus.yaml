@@ -1,0 +1,57 @@
+# kube-prometheus-stack helm values(§组件清单#7 监控告警栈,2026-11-22 缺口审计后补齐)
+# 安装:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm install kps prometheus-community/kube-prometheus-stack \
+#     -n cap-observability --create-namespace -f deploy/70-kube-prometheus.yaml
+#
+# 关键取舍(单机 k3d / 演示环境):
+# - defaultRules 关闭:默认规则在微型集群上噪音极大,只留我们自己的 PrometheusRule
+# - retention 2d:演示/开发够用,磁盘有限
+# - Grafana 管理员密码入 values(演示环境);生产移 Secret
+# - nodeExporter 关:单 VM k3d,噪声大于价值
+
+defaultRules:
+  create: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1", memory: 1Gi }
+    # ServiceMonitor 全 namespace 发现(能力/网关分散在 cap-platform)
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { cpu: 200m, memory: 256Mi }
+  # webhook 对接位:公司 IM 机器人地址就绪后填入(P2)——届时用 alertmanager.config 覆盖
+  # (2026-11-22 实测:values 局部覆盖 config 会与 chart 默认合并出 "undefined receiver null",
+  #  必须整段覆盖 route+receivers 或不动;本轮先回退默认,Alertmanager 正常起)
+
+grafana:
+  adminPassword: "CHANGE_ME"   # 安装后请修改(kubectl set env 或 values 覆盖)
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+  # 看板 JSON 以 ConfigMap(grafana_dashboard=1 标签)侧载,重装即还原(见 deploy/72)
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  grafana.ini:
+    auth:
+      disable_login_form: false
+
+nodeExporter:
+  enabled: false
+
+kubeStateMetrics:
+  enabled: true
+prometheusOperator:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }

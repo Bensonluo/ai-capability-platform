@@ -1,0 +1,44 @@
+# 每日用量聚合定时任务（§3.3 rollup + §3.2 L4 月预算检查入口）。
+# - 每天 UTC 00:05 跑昨日聚合（平台日切口径统一为 UTC：L3 计数器 day_key、
+#   事件 ts、rollup day 三者同口径，不引入北京时区换算）。
+# - rollup 端点幂等（重算覆盖，重试安全），聚合后自动跑 L4 月预算检查。
+# - 复用控制面镜像（httpx 已在内），零新增镜像依赖；k3d 已 import。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rollup-daily
+  namespace: cap-platform
+  labels: { app: rollup-daily }
+spec:
+  schedule: "5 0 * * *" # UTC 00:05（北京 08:05；k8s cron 无 timezone 时即 UTC）
+  concurrencyPolicy: Forbid # 聚合幂等，但避免重叠堆积
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: rollup-daily }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: rollup
+              image: cap-control-plane:dev
+              imagePullPolicy: IfNotPresent
+              command:
+                - python
+                - -c
+                - |
+                  import datetime as dt, httpx, sys
+                  day = (dt.datetime.now(dt.UTC) - dt.timedelta(days=1)).date().isoformat()
+                  try:
+                      r = httpx.post(
+                          "http://control-plane:8100/api/v1/ops/rollup",
+                          json={"day": day}, timeout=60,
+                      )
+                  except Exception as e:
+                      print(f"rollup {day} request failed: {e}")
+                      sys.exit(1)
+                  print(day, r.status_code, r.text)
+                  sys.exit(0 if r.status_code == 200 else 1)

@@ -1,0 +1,67 @@
+# Production deployment; mirrors capability.yaml spec.runtime/spec.sla.
+# Replace the image field with your built image. For GPU kernels, uncomment
+# the nvidia.com/gpu limit and tune replicas/HPA metrics.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: capability-cv-detector-demo
+  labels: {app: capability-cv-detector-demo, capability: cv.detector.demo, tier: standard}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: capability-cv-detector-demo}}
+  template:
+    metadata:
+      labels: {app: capability-cv-detector-demo, capability: cv.detector.demo, tier: standard}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+        prometheus.io/path: /metrics
+    spec:
+      terminationGracePeriodSeconds: 30   # drain in-flight requests on shutdown
+      containers:
+        - name: service
+          image: cv-detector-demo:e76yhzhcrcbj2kqt   # from `make build-image`
+          ports: [{containerPort: 3000, name: http}]
+          env:
+            - {name: CAP_MAX_CONCURRENCY, value: "8"}       # in-process semaphore
+            - {name: CAP_ENABLE_BATCH, value: "1"}
+            - {name: CAP_MAX_BATCH, value: "16"}
+            - {name: CAP_BATCH_DELAY_MS, value: "50"}
+            - {name: CAP_RECORD_RATE, value: "0.1"}
+            - {name: CAP_RECORD_MODE, value: redacted}      # redacted | faithful
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+            # limits:
+            #   nvidia.com/gpu: 1     # uncomment for GPU kernels
+          readinessProbe:            # built-in endpoint
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 20  # headroom for model loading
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata: {name: capability-cv-detector-demo}
+spec:
+  selector: {app: capability-cv-detector-demo}
+  ports: [{port: 80, targetPort: 3000, name: http}]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: capability-cv-detector-demo}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: capability-cv-detector-demo}
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 60}}
+    # Prefer custom metrics (queue depth / GPU utilization / P99); CPU is a fallback:
+    # - type: Pods
+    #   pods:
+    #     metric: {name: capability_queue_depth}
+    #     target: {type: AverageValue, averageValue: "4"}

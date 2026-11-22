@@ -1,0 +1,62 @@
+[
+  {
+    "image": "receipt_00.png",
+    "quality": "normal",
+    "fields": {
+      "order_no": "OD31605305040048",
+      "order_date": "2026-03-05",
+      "vendor": "民生药店(高新店)",
+      "total_amount": "474.90"
+    }
+  },
+  {
+    "image": "receipt_01.png",
+    "quality": "normal",
+    "fields": {
+      "order_no": "OD29170292644418",
+      "order_date": "2026-02-15",
+      "vendor": "百姓缘药品超市",
+      "total_amount": "384.33"
+    }
+  },
+  {
+    "image": "receipt_02.png",
+    "quality": "normal",
+    "fields": {
+      "order_no": "OD43180580560374",
+      "order_date": "2026-08-05",
+      "vendor": "民生药店(高新店)",
+      "total_amount": "134.25"
+    }
+  },
+  {
+    "image": "receipt_03.png",
+    "quality": "normal",
+    "fields": {
+      "order_no": "OD54528861532990",
+      "order_date": "2026-03-13",
+      "vendor": "泽康医疗器械专营店",
+      "total_amount": "222.21"
+    }
+  },
+  {
+    "image": "receipt_04.png",
+    "quality": "normal",
+    "fields": {
+      "order_no": "OD45945515670308",
+      "order_date": "2026-01-22",
+      "vendor": "百姓缘药品超市",
+      "total_amount": "333.88"
+    }
+  },
+  {
+    "image": "receipt_05.png",
+    "quality": "low",
+    "fields": {
+      "order_no": "OD46610328665614",
+      "order_date": "2026-03-25",
+      "vendor": "泽康医疗器械专营店",
+      "total_amount": "48.24"
+    }
+  }
+]

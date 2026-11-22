@@ -1,0 +1,31 @@
+# 告警规则(§5.3 告警分层,M0 验收「告警」兑现):
+# - 能力 5xx 错误率 >1% 持续 5m(按网关路由=能力切面)
+# - 能力 Pod 重启 >3 次
+# Alertmanager 接收器为 webhook 占位(deploy/70),公司 IM 地址就绪后填入
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: capability-alerts
+  namespace: cap-platform
+  labels: { release: kps }
+spec:
+  groups:
+    - name: capability-slo
+      rules:
+        - alert: CapabilityErrorRateHigh
+          expr: |
+            sum(rate(apisix_http_status{code=~"5.."}[5m])) by (matched_uri)
+              / sum(rate(apisix_http_status[5m])) by (matched_uri) > 0.01
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "能力 5xx 错误率 >1% 持续 5 分钟"
+            description: "{{ $labels.matched_uri }} 错误率 {{ $value | humanizePercentage }}"
+        - alert: CapabilityPodRestarting
+          expr: |
+            max by (pod, namespace) (kube_pod_container_status_restarts_total{namespace="cap-platform", pod=~".*(doc-extractor|cv-order-recognizer).*"}) > 3
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "能力 Pod 重启超过 3 次(10 分钟窗口内)"
+            description: "{{ $labels.pod }} 重启 {{ $value }} 次"

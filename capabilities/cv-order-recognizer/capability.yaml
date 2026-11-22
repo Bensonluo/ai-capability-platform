@@ -1,0 +1,45 @@
+# cv-order-recognizer 能力契约 —— 平台按此文件纳管（注册中心数据源）。
+apiVersion: capability.factory/v1
+kind: AtomicCapability
+metadata:
+  id: cv-order-recognizer
+  displayName: 订单小票识别
+  version: 0.2.0
+  owner: cv-team
+  description: >
+    上传订单/小票图片，OCR 检测识别 + 规则引擎抽取结构化要素（订单编号/
+    下单日期/商户/实付金额），每要素带归一化定位框。0.2.0 起为真实算法
+    （RapidOCR/PP-OCRv4 CPU 推理，模型随镜像打包离线可用），替换 0.1.x
+    的确定性 mock —— 与 doc-extractor 同族的 T&E/FFS 材料线能力。
+spec:
+  category: cv
+  interaction: sync
+  contract:
+    openapi: auto-generated
+    entrypoint: service:CapabilityService
+    requestModel: schemas:OrderRecognizeRequest
+    responseModel: schemas:OrderRecognizeResponse
+  kernel:
+    entrypoint: kernel.order_recognizer:OrderRecognizer
+  metering:
+    dimensions:
+      - name: image_count
+        unit: 张
+        extractor: image_count   # service.py METERING_EXTRACTORS 固定：一图一计
+  sla:
+    tier: standard
+    p99_ms: 800
+    availability: 0.99
+  runtime:
+    workers: 2
+    maxConcurrency: 8
+    trafficConcurrency: 64
+    timeoutSeconds: 15
+    batching:
+      enabled: true   # §15-④ 流转批:按 BATCHING.md 决策清单启用(0.2.2 真批量)
+      maxBatch: 16
+      maxDelayMs: 50
+      maxQueue: 256
+    observability:
+      recordSampleRate: 0.1
+      logLevel: INFO

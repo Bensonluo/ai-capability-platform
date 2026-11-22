@@ -1,0 +1,28 @@
+# ---- 内部资料(不对外发布) ----
+internal-docs/
+archive/
+
+# ---- 依赖与构建产物 ----
+node_modules/
+.venv/
+.next/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+test-results/
+*.tsbuildinfo
+*.egg-info/
+
+# ---- 本地数据 / 密钥 ----
+*.db
+deploy/05-secrets.yaml
+recordings/
+
+# ---- 工具与截图缓存 ----
+.playwright-mcp/
+.omc/
+.claude/
+.zcode/
+.claude*/
+.DS_Store

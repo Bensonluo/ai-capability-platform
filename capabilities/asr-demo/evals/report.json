@@ -1,0 +1,23 @@
+{
+  "kernel": "cv.detector.demo",
+  "version": "0.1.0",
+  "baseline_version": "0.1.0",
+  "metrics": {
+    "n": 32,
+    "accuracy": 1.0,
+    "latency_p50_ms": 0.0037500285543501377,
+    "latency_p95_ms": 0.008346204413101075,
+    "latency_p99_ms": 0.027553504332900082,
+    "latency_mean_ms": 0.005195350240683183
+  },
+  "checks": {
+    "accuracy": {
+      "pass": true,
+      "detail": "1.0000 >= 1.0000"
+    },
+    "latency_p99_ms": {
+      "pass": true,
+      "detail": "0.028 <= 50.017 (base 0.013 × (1+0.3) + 50.0ms)"
+    }
+  }
+}

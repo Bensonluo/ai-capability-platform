@@ -1,0 +1,56 @@
+# control-plane K8s deployment (§7: namespace cap-platform, CPU-side)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cap-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane
+  namespace: cap-platform
+  labels: { app: control-plane }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: control-plane }
+  template:
+    metadata:
+      labels: { app: control-plane }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: control-plane
+          image: harbor.local/cap/control-plane:0.1.0
+          ports: [{ containerPort: 8100, name: http }]
+          env:
+            - name: CAP_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: database-url } }
+            - name: CAP_REDIS_URL
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: redis-url } }
+          readinessProbe:
+            httpGet: { path: /api/v1/ops/readyz, port: 8100 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/ops/healthz, port: 8100 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-plane
+  namespace: cap-platform
+spec:
+  selector: { app: control-plane }
+  ports: [{ port: 8100, targetPort: 8100 }]

@@ -1,0 +1,55 @@
+# HPA 自动伸缩(交付说明书§6「流量突增 HPA 分钟级扩容」承诺兑现)
+# 能力:CPU 70% 目标,1~4 副本(纯 CPU 推理,无卡约束);
+# 控制面/门户:平台组件基础弹性
+# 注:能力 Deployment 的 replicas 字段与 HPA 并存时以 HPA 为准(deploy yaml 待后续去除固定 replicas)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: doc-extractor
+  namespace: cap-platform
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: doc-extractor }
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: cv-order-recognizer
+  namespace: cap-platform
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: cv-order-recognizer }
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: control-plane
+  namespace: cap-platform
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: control-plane }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: portal
+  namespace: cap-platform
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: portal }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }

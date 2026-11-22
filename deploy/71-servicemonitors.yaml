@@ -1,0 +1,49 @@
+# ServiceMonitor 三件套:网关数据面 + 两个能力(§组件清单#7 监控告警栈)
+# 前置:apisix helm 开 prometheus 插件 + ApisixGlobalRule(deploy/42)挂全部路由
+# 能力侧:BentoML 内置 /metrics(bentoml_service_request_* 直方图,service_name 标签)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: apisix-gateway
+  namespace: cap-platform
+  labels: { release: kps }
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apisix
+      app.kubernetes.io/service: apisix-prometheus-metrics
+  namespaceSelector: { matchNames: [cap-platform] }
+  endpoints:
+    - port: prometheus
+      path: /apisix/prometheus/metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: doc-extractor
+  namespace: cap-platform
+  labels: { release: kps }
+spec:
+  selector:
+    matchLabels: { app: doc-extractor }
+  namespaceSelector: { matchNames: [cap-platform] }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cv-order-recognizer
+  namespace: cap-platform
+  labels: { release: kps }
+spec:
+  selector:
+    matchLabels: { app: cv-order-recognizer }
+  namespaceSelector: { matchNames: [cap-platform] }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

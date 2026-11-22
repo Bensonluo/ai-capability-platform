@@ -1,0 +1,12 @@
+# BentoML build descriptor for `bentoml build`.
+service: "service:CapabilityService"
+labels:
+  owner: ai-capability-factory
+  template: poc-serving
+  capability: cv.detector.demo
+include:
+  - "*.py"
+  - "kernel/*.py"
+  - "framework/*.py"
+python:
+  requirements_txt: ./requirements.txt

@@ -1,0 +1,50 @@
+# llm-demo —— 流式文本生成样例(交互模式三件套之 stream,§15-⑤)
+# 镜像:cd capabilities/llm-demo && docker build -t cap/llm-demo:0.1.0 .
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-demo
+  namespace: cap-platform
+  labels: { app: llm-demo }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: llm-demo }
+  template:
+    metadata:
+      labels: { app: llm-demo }
+    spec:
+      containers:
+        - name: service
+          image: cap/llm-demo:0.1.0
+          ports: [{ containerPort: 3000 }]
+          env:
+            - { name: CAP_NAME, value: llm-demo }
+            - { name: KERNEL, value: kernel.llm_demo:LlmDemo }
+            - { name: CAP_REQUEST_MODEL, value: 'schemas:LlmDemoRequest' }
+            - { name: CAP_RESPONSE_MODEL, value: 'schemas:LlmDemoStreamFrame' }
+            - { name: CAP_STREAM_REQUEST_MODEL, value: 'schemas:LlmDemoRequest' }
+            - { name: CAP_STREAM_METERING_DIM, value: token_count }
+            - { name: CAP_USAGE_ENDPOINT, value: 'http://control-plane:8100/api/v1/usage/events' }
+            - name: CAP_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: usage-service-token } }
+            - { name: CAP_CAPABILITY_ID, value: '7' }
+            - { name: CAP_TENANT_ID, value: '1' }
+            - { name: CAP_WORKSPACE_ID, value: '1' }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 3000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: '1', memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-demo
+  namespace: cap-platform
+  labels: { app: llm-demo }
+spec:
+  selector: { app: llm-demo }
+  ports: [{ name: http, port: 3000, targetPort: 3000 }]

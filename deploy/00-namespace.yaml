@@ -1,0 +1,8 @@
+# 平台命名空间 —— 控制面 / 网关 / portal / 能力服务全在这里（§7）
+# 注意：New API（LLM 线）短期同集群但独立 namespace=newapi，互不共享配置
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cap-platform
+  labels:
+    app.kubernetes.io/part-of: ai-capability-platform

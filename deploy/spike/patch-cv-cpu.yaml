@@ -1,0 +1,15 @@
+# spike 专用：去 GPU limit + dev 镜像（50- 保持真集群参考清单）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cv-order-recognizer
+  namespace: cap-platform
+spec:
+  template:
+    spec:
+      containers:
+        - name: service
+          image: cap-cv-order-recognizer:dev
+          resources:
+            requests: { cpu: "200m", memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }

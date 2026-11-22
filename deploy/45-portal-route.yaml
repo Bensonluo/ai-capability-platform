@@ -1,0 +1,47 @@
+# 统一入口(§0.3):APISIX 集群唯一入口,按路径分流 —— M3 兑现
+#   /  → portal(门户;能力路由 /api/<slug>/* 更具体,radixtree 优先匹配不受影响)
+#   /api/v1/* → control-plane(管理面 API;浏览器同源化,消 CORS)
+#   /llm/* → new-api(P2 部署 LLM 线时的反代骨架;上游未建,当前 502 属预期)
+# 注意:portal 经网关访问时浏览器 origin 变为网关地址 —— 控制面 CORS 需含网关来源
+# (见 deploy/20 CAP_CORS_ORIGINS)
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata:
+  name: portal
+  namespace: cap-platform
+spec:
+  ingressClassName: apisix
+  http:
+    - name: portal-root
+      match: { paths: ["/*"] }
+      backends:
+        - serviceName: portal
+          servicePort: 8200
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata:
+  name: control-plane
+  namespace: cap-platform
+spec:
+  ingressClassName: apisix
+  http:
+    - name: control-plane-api
+      match: { paths: ["/api/v1/*"] }
+      backends:
+        - serviceName: control-plane
+          servicePort: 8100
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata:
+  name: new-api-proxy
+  namespace: cap-platform
+spec:
+  ingressClassName: apisix
+  http:
+    - name: llm-proxy
+      match: { paths: ["/llm/*"] }
+      backends:
+        - serviceName: new-api       # P2 部署 New API 后此路由即生效(当前 502 占位)
+          servicePort: 3000

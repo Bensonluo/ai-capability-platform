@@ -1,0 +1,5 @@
+{
+  "metric": "frame-count + full-text determinism",
+  "frames_min": 20,
+  "note": "确定性 mock;真实 LLM 替换后改为指标断言"
+}

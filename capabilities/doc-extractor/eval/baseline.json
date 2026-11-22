@@ -1,0 +1,13 @@
+{
+  "n": 16,
+  "field_accuracy": 0.8673469387755102,
+  "row_full_match_rate": 0.8125,
+  "fields_expected": 98.0,
+  "fields_matched": 85.0,
+  "latency_p50_ms": 178.17831249703886,
+  "latency_p95_ms": 241.8890202534385,
+  "latency_p99_ms": 249.27437045844272,
+  "latency_mean_ms": 174.8010624987728,
+  "dataset": "三类型 golden set 16 张(发票6+水单5+凭证5,各含1低质)",
+  "metric": "field-level accuracy"
+}

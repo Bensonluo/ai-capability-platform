@@ -1,0 +1,7 @@
+bentoml>=1.2,<2
+numpy>=1.24
+# OCR 管线公共段(doc-extractor / cv-order-recognizer 等文档类能力共用):
+# 模型随 wheel 打包(16MB),离线可用;纯 CPU 推理
+rapidocr-onnxruntime>=1.3.24
+onnxruntime>=1.16
+pydantic>=2

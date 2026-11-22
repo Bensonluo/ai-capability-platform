@@ -1,0 +1,13 @@
+# APISIX 全局规则:prometheus 插件挂到全部路由 —— 产生带 route 标签的
+# apisix_http_status / apisix_bandwidth 指标(按能力切面看板的数据源)
+# (2026-11-22 实测:仅 chart 开启 prometheus 只出全局指标,必须 GlobalRule 挂路由)
+apiVersion: apisix.apache.org/v2
+kind: ApisixGlobalRule
+metadata:
+  name: prometheus-global
+  namespace: cap-platform
+spec:
+  ingressClassName: apisix   # spike #1 铁律:缺此字段被 AIC 静默忽略(GlobalRule 同样适用)
+  plugins:
+    - name: prometheus
+      enable: true

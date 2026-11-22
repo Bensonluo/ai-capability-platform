@@ -1,0 +1,11 @@
+{
+  "kernel": "cv.detector.demo",
+  "version": "0.1.0",
+  "frozen_at": "2026-11-17T12:52:44.659538+00:00",
+  "n": 32,
+  "accuracy": 1.0,
+  "latency_p50_ms": 0.004375004209578037,
+  "latency_p95_ms": 0.005955982487648725,
+  "latency_p99_ms": 0.01316375448368491,
+  "latency_mean_ms": 0.004877460014540702
+}

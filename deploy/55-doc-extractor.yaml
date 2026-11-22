@@ -1,0 +1,55 @@
+# doc-extractor —— 医药合规材料线首个内置样例(真实算法:OCR+规则引擎,纯 CPU)
+# 镜像:cd capabilities/doc-extractor && docker build -t cap/doc-extractor:0.2.2 .
+# k3d 同 tag 重导入不刷新缓存,每次改动必须 bump tag
+# CAP_CAPABILITY_ID 注册后回填(k3d 实库 id=5;重装集群后须重查!)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: doc-extractor
+  namespace: cap-platform
+  labels: { app: doc-extractor }
+spec:
+  replicas: 2               # 纯 CPU 无卡约束,可多副本
+  selector:
+    matchLabels: { app: doc-extractor }
+  template:
+    metadata:
+      labels: { app: doc-extractor }
+    spec:
+      containers:
+        - name: service
+          image: cap/doc-extractor:0.2.2
+          ports: [{ containerPort: 3000 }]
+          env:
+            - { name: CAP_NAME, value: doc-extractor }
+            - { name: KERNEL, value: kernel.doc_extractor:DocExtractor }
+            - { name: CAP_REQUEST_MODEL, value: "schemas:DocExtractRequest" }
+            - { name: CAP_RESPONSE_MODEL, value: "schemas:DocExtractResponse" }
+            # 计量上报
+            - { name: CAP_USAGE_ENDPOINT, value: "http://control-plane:8100/api/v1/usage/events" }
+            - name: CAP_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: usage-service-token } }
+            - { name: CAP_CAPABILITY_ID, value: "5" }     # 注册后回填(实库 id=5)
+            - { name: CAP_TENANT_ID, value: "1" }
+            - { name: CAP_WORKSPACE_ID, value: "1" }
+            # CPU 推理限并发(见 capability.yaml runtime)
+            - { name: CAP_MAX_CONCURRENCY, value: "4" }
+            - { name: CAP_ORT_INTRA_OP, value: "2" }   # §15-④ ORT 会话线程调优(流转批)
+            - { name: CAP_ENABLE_BATCH, value: "0" }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 3000 }
+            initialDelaySeconds: 15   # OCR 模型加载 ~2s + bentoml 启动
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "500m", memory: 1Gi }
+            limits: { cpu: "2", memory: 2Gi }   # 纯 CPU,不申请 GPU
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: doc-extractor
+  namespace: cap-platform
+  labels: { app: doc-extractor }
+spec:
+  selector: { app: doc-extractor }
+  ports: [{ name: http, port: 3000, targetPort: 3000 }]

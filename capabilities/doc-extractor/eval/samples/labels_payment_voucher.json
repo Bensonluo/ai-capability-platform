@@ -1,0 +1,62 @@
+[
+  {
+    "image": "voucher_00.png",
+    "doc_type": "payment_voucher",
+    "quality": "normal",
+    "fields": {
+      "pay_time": "2026-02-04 11:06",
+      "merchant": "民生药店(高新店)",
+      "total_amount": "22.87",
+      "voucher_no": "4200002026020427647486154526122217",
+      "pay_channel": "工商银行(6789)"
+    }
+  },
+  {
+    "image": "voucher_01.png",
+    "doc_type": "payment_voucher",
+    "quality": "normal",
+    "fields": {
+      "pay_time": "2026-07-17 22:00",
+      "merchant": "民生药店(高新店)",
+      "total_amount": "339.36",
+      "voucher_no": "4200002026071716948052468583147702",
+      "pay_channel": "招商银行(1234)"
+    }
+  },
+  {
+    "image": "voucher_02.png",
+    "doc_type": "payment_voucher",
+    "quality": "normal",
+    "fields": {
+      "pay_time": "2026-02-16 01:26",
+      "merchant": "民生药店(高新店)",
+      "total_amount": "488.35",
+      "voucher_no": "4200002026021627586773081593232720",
+      "pay_channel": "工商银行(6789)"
+    }
+  },
+  {
+    "image": "voucher_03.png",
+    "doc_type": "payment_voucher",
+    "quality": "normal",
+    "fields": {
+      "pay_time": "2026-07-23 02:55",
+      "merchant": "百姓缘药品超市",
+      "total_amount": "183.36",
+      "voucher_no": "4200002026072348153444853892829429",
+      "pay_channel": "工商银行(6789)"
+    }
+  },
+  {
+    "image": "voucher_04.png",
+    "doc_type": "payment_voucher",
+    "quality": "low",
+    "fields": {
+      "pay_time": "2026-08-11 16:26",
+      "merchant": "百姓缘药品超市",
+      "total_amount": "96.86",
+      "voucher_no": "4200002026081184797118169577853780",
+      "pay_channel": "零钱"
+    }
+  }
+]

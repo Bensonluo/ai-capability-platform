@@ -1,0 +1,11 @@
+{
+  "n": 6,
+  "field_accuracy": 0.9583333333333334,
+  "row_full_match_rate": 0.8333333333333334,
+  "fields_expected": 24.0,
+  "fields_matched": 23.0,
+  "latency_p50_ms": 138.19014599721413,
+  "latency_p95_ms": 145.5630102464056,
+  "latency_p99_ms": 146.44916844627005,
+  "latency_mean_ms": 138.7352984966128
+}

@@ -1,0 +1,54 @@
+# cv-order-recognizer —— 第一个真实能力（V1 独占唯一可用 GPU，§7.1）
+# 镜像：cd capabilities/cv-order-recognizer && docker build -t cap/cv-order-recognizer:0.2.3 .（k3d 同 tag 重导入不刷新缓存，每次改动必须 bump tag）
+# k3d spike 阶段（无 GPU）：把 resources.limits 的 nvidia.com/gpu 去掉即可 CPU 跑 mock 内核
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cv-order-recognizer
+  namespace: cap-platform
+  labels: { app: cv-order-recognizer }
+spec:
+  replicas: 1               # 单卡独占，不可多副本
+  strategy: { type: Recreate }   # GPU 独占：滚动会有两 Pod 抢卡，用 Recreate
+  selector:
+    matchLabels: { app: cv-order-recognizer }
+  template:
+    metadata:
+      labels: { app: cv-order-recognizer }
+    spec:
+      containers:
+        - name: service
+          image: cap/cv-order-recognizer:0.2.3
+          ports: [{ containerPort: 3000 }]
+          env:
+            - { name: CAP_NAME, value: cv-order-recognizer }
+            - { name: KERNEL, value: kernel.order_recognizer:OrderRecognizer }
+            - { name: CAP_REQUEST_MODEL, value: "schemas:OrderRecognizeRequest" }
+            - { name: CAP_RESPONSE_MODEL, value: "schemas:OrderRecognizeResponse" }
+            # 平台计量上报
+            - { name: CAP_USAGE_ENDPOINT, value: "http://control-plane:8100/api/v1/usage/events" }
+            - name: CAP_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: usage-service-token } }
+            - { name: CAP_CAPABILITY_ID, value: "3" }     # 注册后回填（k3d spike 实库 id=3；重装集群后须重查！）
+            - { name: CAP_TENANT_ID, value: "1" }
+            - { name: CAP_WORKSPACE_ID, value: "1" }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 3000 }   # bentoml 内置健康端点（GET）；/status 深检为 POST，探针不可用
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "500m", memory: 1Gi }
+            limits:
+              cpu: "2"
+              memory: 4Gi   # 0.2.0 起真实算法纯 CPU(RapidOCR),不再申请 GPU
+          # 深检 /status（POST，kernel.health_report() 真实信息）留给平台巡检，不进 K8s 探针
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cv-order-recognizer
+  namespace: cap-platform
+  labels: { app: cv-order-recognizer }
+spec:
+  selector: { app: cv-order-recognizer }
+  ports: [{ name: http, port: 3000, targetPort: 3000 }]

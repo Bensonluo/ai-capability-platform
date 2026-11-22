@@ -1,0 +1,49 @@
+# 能力契约与运行时画像 —— 工厂控制面的登记信息（平台侧按此文件纳管本能力）。
+# 这是"能力注册中心"的数据源：网关路由、限流、计量、计费、调度全部读它。
+apiVersion: capability.factory/v1
+kind: AtomicCapability
+metadata:
+  id: cv.detector.demo
+  displayName: 通用目标检测（示例内核）
+  version: 0.1.0
+  owner: factory-team-cv
+  description: >
+    POC 工程化模板自带的确定性 mock 检测内核，用于演示从 POC 移交到
+    生产服务的完整流水线（契约 / eval 门禁 / 批处理 / 录制回放 / 部署）。
+spec:
+  category: cv
+  interaction: sync            # sync | stream | async-job
+  contract:
+    openapi: auto-generated    # bentoml serve 后访问 /docs，由 schemas.py 生成
+    entrypoint: service:CapabilityService
+    requestModel: schemas:DetectRequest
+    responseModel: schemas:DetectResponse
+  kernel:
+    entrypoint: kernel.example_detector:ExampleDetector
+  metering:                    # 平台计量中心消费 → 配额 / 账单 / 单位成本 / 报价
+    dimensions:
+      - name: image_count
+        unit: 张
+        extractor: image_count # 对应 service.py 的 METERING_EXTRACTORS
+  sla:
+    tier: standard             # standard | premium（独占资源、更严 P99）
+    p99_ms: 500
+    availability: 0.995
+  runtime:
+    workers: 2
+    maxConcurrency: 8          # 进程内信号量（OOM 防护最后防线）
+    trafficConcurrency: 64
+    timeoutSeconds: 10
+    batching:
+      enabled: true
+      maxBatch: 16
+      maxDelayMs: 50
+      maxQueue: 256
+    gpu:
+      type: none               # none | nvidia.com/gpu | ascend910 ...
+      count: 0
+      memory: 0Gi
+      modelSizeMB: 0           # 调度器参考：权重加载时长与冷启动预估
+    observability:
+      recordSampleRate: 0.1    # 请求录制采样率（脱敏后落盘）
+      logLevel: INFO

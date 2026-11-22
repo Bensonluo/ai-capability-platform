@@ -1,0 +1,92 @@
+[
+  {
+    "image": "invoice_00.png",
+    "doc_type": "invoice",
+    "quality": "normal",
+    "fields": {
+      "invoice_no": "60227680402501652580",
+      "issue_date": "2026-03-23",
+      "buyer_name": "百川医疗器械有限公司",
+      "buyer_tax_no": "9186P3BBA81E3W29KU",
+      "seller_name": "华东医药销售有限公司",
+      "seller_tax_no": "91B52LPYTTBER5BLMM",
+      "item_name": "布洛芬缓释胶囊",
+      "total_amount": "189.23"
+    }
+  },
+  {
+    "image": "invoice_01.png",
+    "doc_type": "invoice",
+    "quality": "normal",
+    "fields": {
+      "invoice_no": "06146744043857418830",
+      "issue_date": "2026-09-20",
+      "buyer_name": "百川医疗器械有限公司",
+      "buyer_tax_no": "91PJFHB11XT9UG3TJW",
+      "seller_name": "国药控股大药房有限公司",
+      "seller_tax_no": "91M2KQUAGM5TQ1JB5J",
+      "item_name": "氯化钠注射液",
+      "total_amount": "1939.89"
+    }
+  },
+  {
+    "image": "invoice_02.png",
+    "doc_type": "invoice",
+    "quality": "normal",
+    "fields": {
+      "invoice_no": "45812010159634630861",
+      "issue_date": "2026-02-05",
+      "buyer_name": "康泰医药科技有限公司",
+      "buyer_tax_no": "91X3KY1BEW5871LRD1",
+      "seller_name": "华东医药销售有限公司",
+      "seller_tax_no": "91NNLARKJG7EQMART1",
+      "item_name": "布洛芬缓释胶囊",
+      "total_amount": "356.68"
+    }
+  },
+  {
+    "image": "invoice_03.png",
+    "doc_type": "invoice",
+    "quality": "normal",
+    "fields": {
+      "invoice_no": "24030021370617728704",
+      "issue_date": "2026-01-30",
+      "buyer_name": "康泰医药科技有限公司",
+      "buyer_tax_no": "919BN9C0AQMWGGKKM7",
+      "seller_name": "国药控股大药房有限公司",
+      "seller_tax_no": "91LFB64Q7ND6BBJHH1",
+      "item_name": "阿莫西林胶囊",
+      "total_amount": "1054.56"
+    }
+  },
+  {
+    "image": "invoice_04.png",
+    "doc_type": "invoice",
+    "quality": "normal",
+    "fields": {
+      "invoice_no": "83582559003881959909",
+      "issue_date": "2026-09-03",
+      "buyer_name": "泽生药业集团有限公司",
+      "buyer_tax_no": "91EREMKDADN4JUJECB",
+      "seller_name": "国药控股大药房有限公司",
+      "seller_tax_no": "91BQRJYNM9PRB5GLKR",
+      "item_name": "布洛芬缓释胶囊",
+      "total_amount": "1454.07"
+    }
+  },
+  {
+    "image": "invoice_05.png",
+    "doc_type": "invoice",
+    "quality": "low",
+    "fields": {
+      "invoice_no": "34435304012945985253",
+      "issue_date": "2026-05-04",
+      "buyer_name": "康泰医药科技有限公司",
+      "buyer_tax_no": "91BMJHP7TW1ABBG7LU",
+      "seller_name": "上海医药分销股份有限公司",
+      "seller_tax_no": "91WT6PPJL8P7H8G19Q",
+      "item_name": "氯化钠注射液",
+      "total_amount": "557.48"
+    }
+  }
+]

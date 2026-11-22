@@ -1,0 +1,122 @@
+# 控制面 —— 升级版：SA + CRD RBAC（ApisixRoute/ApisixConsumer 写权限）+ 迁移 Job + 双副本
+# 镜像：本地构建 docker build -t cap-control-plane:dev services/control-plane && kind/k3d load
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: control-plane
+  namespace: cap-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-plane-apisix-crd
+  namespace: cap-platform
+rules:
+  - apiGroups: ["apisix.apache.org"]
+    resources: ["apisixroutes", "apisixconsumers"]
+    verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-plane-apisix-crd
+  namespace: cap-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-plane-apisix-crd
+subjects:
+  - kind: ServiceAccount
+    name: control-plane
+    namespace: cap-platform
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: control-plane-migrate
+  namespace: cap-platform
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: cap-control-plane:dev
+          command: ["alembic", "upgrade", "head"]
+          env:
+            - name: CAP_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: database-url } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane
+  namespace: cap-platform
+  labels: { app: control-plane }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: control-plane }
+  template:
+    metadata:
+      labels: { app: control-plane }
+    spec:
+      serviceAccountName: control-plane
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: control-plane
+          image: cap-control-plane:dev
+          ports: [{ containerPort: 8100, name: http }]
+          env:
+            - name: CAP_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: database-url } }
+            - name: CAP_REDIS_URL
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: redis-url } }
+            - name: CAP_KEY_ENCRYPTION_SECRET
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: key-encryption-secret } }
+            - name: CAP_USAGE_SERVICE_TOKENS
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: usage-service-token } }
+            - name: CAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: admin-password } }
+            - name: CAP_SESSION_SECRET
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: session-secret } }
+            # 集群模式：渲染 APISIX CRD 由内置 kubernetes-client 直接 apply
+            - { name: CAP_GATEWAY_PROVIDER, value: apisix-crd }
+            - { name: CAP_APISIX_NAMESPACE, value: cap-platform }
+            # Loki 日志口径（spike #2 对账）：空缺省=未配置时 /ops/usage-log-check 降级
+            - { name: CAP_LOKI_URL, value: "http://loki:3100" }
+            # 门户浏览器直连控制面（CORS）：dev server :3000 / 集群门户 port-forward :8200
+            - { name: CAP_CORS_ORIGINS, value: "http://localhost:3000,http://localhost:8200,http://localhost:8299,http://localhost:9080,http://localhost:31798" }  # 后两个=网关 origin(统一入口 §0.3)
+          readinessProbe:
+            httpGet: { path: /api/v1/ops/readyz, port: 8100 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/ops/healthz, port: 8100 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          # readOnlyRootFilesystem 下 kubernetes-client 的 discovery/tempfile 需要 /tmp
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-plane
+  namespace: cap-platform
+spec:
+  selector: { app: control-plane }
+  ports: [{ port: 8100, targetPort: 8100 }]

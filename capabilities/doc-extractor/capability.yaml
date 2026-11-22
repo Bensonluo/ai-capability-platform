@@ -1,0 +1,48 @@
+# doc-extractor 能力契约 —— 医药合规材料线首个内置样例(真实算法:OCR+规则引擎)。
+apiVersion: capability.factory/v1
+kind: AtomicCapability
+metadata:
+  id: doc-extractor
+  displayName: 单据要素抽取
+  version: 0.1.0
+  owner: platform-team
+  description: >
+    上传单据图片(样例期:发票),OCR 检测识别 + 规则引擎抽取结构化要素
+    (发票号码/开票日期/价税合计/购销方/税号/品名),每要素带归一化定位框。
+    纯 CPU 推理(RapidOCR/PP-OCRv4),模型随镜像打包,离线可用。T&E 三单
+    比对(CP-16~22)与三方会一致性(CP-23~32)类检查点的公共依赖能力。
+spec:
+  category: ocr
+  interaction: sync
+  contract:
+    openapi: auto-generated
+    entrypoint: service:CapabilityService
+    requestModel: schemas:DocExtractRequest
+    responseModel: schemas:DocExtractResponse
+  kernel:
+    entrypoint: kernel.doc_extractor:DocExtractor
+  # 材料类型(§13 检查点引擎预留):未来检查点按 material_types 选择抽取能力
+  material_types: [invoice]
+  metering:
+    dimensions:
+      - name: page_count
+        unit: 页
+        extractor: page_count   # service.py METERING_EXTRACTORS 固定:一图一页
+  sla:
+    tier: standard
+    p99_ms: 2000              # CPU OCR 实测 ~0.3s/页,留 6 倍余量
+    availability: 0.99
+  runtime:
+    workers: 2
+    maxConcurrency: 4         # CPU 推理,并发保护防排队超时
+    trafficConcurrency: 32
+    timeoutSeconds: 15
+    batching:
+      enabled: true   # §15-④ 流转批:按 BATCHING.md 决策清单启用
+      maxBatch: 8
+      maxDelayMs: 50
+      maxQueue: 128
+    # 纯 CPU:不申请 GPU(集群唯一 GPU 归 cv-order-recognizer)
+    observability:
+      recordSampleRate: 0.1   # redact 后 image_b64 仅指纹,可审计
+      logLevel: INFO

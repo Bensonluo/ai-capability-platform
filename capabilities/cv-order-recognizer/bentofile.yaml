@@ -1,0 +1,14 @@
+service: "service:CapabilityService"
+labels:
+  owner: cv-team
+  capability: cv-order-recognizer
+include:
+  - "*.py"
+  - "kernel/*.py"
+  - "framework/*.py"
+  - "capability.yaml"
+python:
+  requirements_txt: "requirements.txt"
+docker:
+  # pip uses the aliyun mirror at build time
+  dockerfile_template: "Dockerfile"

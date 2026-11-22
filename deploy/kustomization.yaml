@@ -1,0 +1,26 @@
+# k3d spike #1 构建（§11 spike 1：CRD 全链路验证）
+# 用法（仓库根执行）：kubectl apply -k deploy
+#
+# 与"真集群"的差异仅 patch 一处（spike/patch-cv-cpu.yaml）：
+#   cv-order-recognizer 去 GPU limit（CPU 跑 mock 内核）+ dev 镜像
+# 前置（详见 deploy/spike/README.md）：
+#   1. k3d cluster create cap-spike
+#   2. k3d image load cap-control-plane:dev cap-portal:dev cap-cv-order-recognizer:dev -c cap-spike
+#   3. helm install apisix apisix/apisix -n cap-platform -f deploy/40-apisix-values.yaml
+#   4. kubectl -n cap-platform create secret generic cap-secrets ...（真实 Fernet key；示例文件是占位）
+resources:
+  - 00-namespace.yaml
+  - 10-postgres.yaml
+  - 11-redis.yaml
+  - 20-control-plane.yaml
+  - 30-portal.yaml
+  - 50-cv-order-recognizer.yaml
+patches:
+  - path: spike/patch-cv-cpu.yaml
+  # strategic merge 按键合并去不掉 GPU limit，必须 JSON6902 remove（~1 转义键内斜杠）
+  - target:
+      kind: Deployment
+      name: cv-order-recognizer
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/containers/0/resources/limits/nvidia.com~1gpu
