@@ -1,4 +1,7 @@
-"""Async job API: submit / get / list, behind the admin gate."""
+"""Async job API: submit / get / list, behind the admin gate.
+
+Ops-facing; business callers use /api/v1/tasks (API-key protocol) instead.
+"""
 
 from datetime import datetime
 from typing import Any
@@ -12,7 +15,7 @@ from app.api.deps import get_db, require_admin
 from app.models import AsyncJob
 from app.services.job_worker import HANDLERS
 
-router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
+router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"], dependencies=[Depends(require_admin)])
 
 
 class JobCreate(BaseModel):
@@ -31,6 +34,13 @@ class JobOut(BaseModel):
     created_by: str
     created_at: datetime
     finished_at: datetime | None
+    # orchestration columns (claim assignment, retry bookkeeping)
+    attempts: int = 0
+    max_attempts: int = 3
+    backend_id: int | None = None
+    capability_id: int | None = None
+    api_key_prefix: str | None = None
+    idempotency_key: str | None = None
 
     model_config = {"from_attributes": True}
 

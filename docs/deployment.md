@@ -55,3 +55,30 @@ admin password from 05-secrets.
   GPU workloads in the cluster
 - Before production: PostgreSQL backup strategy, TLS at the gateway, registry
   address backfill
+
+## GPU card discipline (mixed 4-GPU server)
+
+The server co-hosts LLM serving, the gateway and platform workloads. Rules
+that keep them from stepping on each other:
+
+- **Pin cards per workload.** Each GPU capability gets one Deployment per
+  card with an explicit `CUDA_VISIBLE_DEVICES` env (e.g. card 0 for the CV
+  service, cards 1-3 for the LLM service). Do not rely on the scheduler to
+  pick cards on a mixed node.
+- **One capability backend per card.** Register `k8s_service` backends with
+  `max_concurrency=1` (2 when VRAM headroom allows). The async worker enforces
+  this at claim time — a card never receives more than its limit, which is
+  the primary OOM guard. A second card = one more Deployment + one more
+  backend row; no code change.
+- **No HPA on GPU workloads** (see `deploy/75-hpa.yaml` header). Autoscaled
+  GPU pods fight for cards; scale by adding backend rows instead.
+- GPU observability: DCGM exporter (`deploy/76-dcgm-exporter.yaml`) feeds
+  VRAM/utilization/temperature into Prometheus; the Grafana dashboard
+  (`deploy/72-grafana-dashboards.yaml`, sidecar-loaded) shows gateway traffic,
+  async queue depth and GPU panels together.
+- Queue backlog alert: `AsyncTaskQueueBacklog` fires when the oldest pending
+  task waits > 30 min — usually means every backend for that capability is at
+  capacity or unhealthy.
+- Cloud GPUs (Aliyun/Tencent) mount as `http_endpoint` backends via the
+  adapter (`deploy/57-adapter.yaml`); the control-plane prober (30s) removes
+  a failing endpoint from the pool and re-admits it on recovery.

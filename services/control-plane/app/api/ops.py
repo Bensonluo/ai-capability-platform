@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DbSession, Provider, require_admin
+from app.api.deps import DbSession, Provider, get_month_counter, require_admin
 from app.config import get_settings
 from app.gateway.providers.base import GatewayProvider
 from app.models import AuditLog, Capability, UsageEvent
@@ -62,6 +62,7 @@ class TenantBudgetOut(BaseModel):
     name: str
     total_quantity: float
     budget: float | None  # None = unlimited
+    used_realtime: float | None = None  # ingest-time aggregate; None = counter down
 
 
 class BudgetsOut(BaseModel):
@@ -78,7 +79,7 @@ async def budgets_report(db: AsyncSession = DbSession) -> BudgetsOut:
     overview covers tenants with a month rollup or a positive budget;
     breaches derive from overview (total > budget, budget not None).
     """
-    month, rows = await monthly_overview(db)
+    month, rows = await monthly_overview(db, month_counter=get_month_counter())
     breaches = [
         BudgetBreachOut(tenant_id=r.tenant_id, month=month,
                         total_quantity=r.total_quantity, budget=r.budget)
@@ -95,7 +96,8 @@ async def budgets_report(db: AsyncSession = DbSession) -> BudgetsOut:
         tenants_checked=len(rows),
         breaches=breaches,
         overview=[TenantBudgetOut(tenant_id=r.tenant_id, name=r.name,
-                                  total_quantity=r.total_quantity, budget=r.budget)
+                                  total_quantity=r.total_quantity, budget=r.budget,
+                                  used_realtime=r.used_realtime)
                   for r in rows],
     )
 

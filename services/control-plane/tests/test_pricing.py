@@ -86,7 +86,7 @@ async def _ingest(client, cap_id, quantity=4):
 
 
 async def test_pricing_at_registration_and_catalog(client):
-    cap_id = await _setup(client, pricing={"image_count": 0.05})
+    await _setup(client, pricing={"image_count": 0.05})
     r = await client.get("/api/v1/catalog/capabilities/cv-price")
     assert r.json()["pricing"] == {"image_count": 0.05}
     # unpriced path: no pricing -> catalog returns null

@@ -1,0 +1,86 @@
+# Grafana 看板固化（70-kube-prometheus.yaml 的 sidecar 按 grafana_dashboard=1 侧载）
+# 三块面板：① 网关按能力 QPS/错误率/延迟(APISIX prometheus 插件) ② 异步队列深度
+# (control-plane /metrics) ③ GPU 显存/利用率/温度(DCGM exporter，见 deploy/76)
+# 数据源 UID 固定 "prometheus"(kube-prometheus-stack 默认数据源)，重装即还原
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cap-platform-dashboards
+  namespace: cap-platform
+  labels: { grafana_dashboard: "1" }
+data:
+  capability-platform.json: |-
+    {
+      "title": "AI Capability Platform",
+      "uid": "cap-platform",
+      "tags": ["cap-platform"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "refresh": "30s",
+      "time": { "from": "now-6h", "to": "now" },
+      "panels": [
+        {
+          "id": 1, "type": "timeseries", "title": "Gateway QPS by capability route",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+          "targets": [{
+            "expr": "sum(rate(apisix_http_status[2m])) by (route_name)",
+            "legendFormat": "{{route_name}}"
+          }]
+        },
+        {
+          "id": 2, "type": "timeseries", "title": "Gateway 5xx rate by capability route",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+          "targets": [{
+            "expr": "sum(rate(apisix_http_status{code=~\"5..\"}[5m])) by (route_name)",
+            "legendFormat": "{{route_name}}"
+          }]
+        },
+        {
+          "id": 3, "type": "timeseries", "title": "Async queue: pending / running by capability",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+          "targets": [
+            { "expr": "max by (capability_id) (cap_jobs_pending)", "legendFormat": "pending cap={{capability_id}}" },
+            { "expr": "max by (capability_id) (cap_jobs_running)", "legendFormat": "running cap={{capability_id}}" }
+          ]
+        },
+        {
+          "id": 4, "type": "timeseries", "title": "Oldest pending task age (s) by capability",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+          "targets": [{
+            "expr": "cap_jobs_oldest_pending_seconds",
+            "legendFormat": "cap={{capability_id}}"
+          }]
+        },
+        {
+          "id": 5, "type": "timeseries", "title": "GPU framebuffer used (MiB)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 0, "y": 16, "w": 8, "h": 8 },
+          "targets": [{
+            "expr": "DCGM_FI_DEV_FB_USED",
+            "legendFormat": "gpu{{gpu}} {{Hostname}}"
+          }]
+        },
+        {
+          "id": 6, "type": "timeseries", "title": "GPU utilization (%)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 8, "y": 16, "w": 8, "h": 8 },
+          "targets": [{
+            "expr": "DCGM_FI_DEV_GPU_UTIL",
+            "legendFormat": "gpu{{gpu}} {{Hostname}}"
+          }]
+        },
+        {
+          "id": 7, "type": "timeseries", "title": "GPU temperature (C)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "x": 16, "y": 16, "w": 8, "h": 8 },
+          "targets": [{
+            "expr": "DCGM_FI_DEV_GPU_TEMP",
+            "legendFormat": "gpu{{gpu}} {{Hostname}}"
+          }]
+        }
+      ]
+    }

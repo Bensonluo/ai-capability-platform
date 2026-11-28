@@ -119,4 +119,4 @@ metadata:
   namespace: cap-platform
 spec:
   selector: { app: control-plane }
-  ports: [{ port: 8100, targetPort: 8100 }]
+  ports: [{ name: http, port: 8100, targetPort: 8100 }]

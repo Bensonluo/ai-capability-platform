@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from app.services.compliance_rules import (
-    Finding,
     check_cp16,
     check_cp17,
     check_cp18,

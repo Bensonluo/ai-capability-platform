@@ -160,3 +160,46 @@ async def test_unique_constraints(db_session, seeded):
     with pytest.raises(IntegrityError):
         await db_session.commit()
     await db_session.rollback()
+
+
+async def test_realtime_budget_crossing_records_audit_once(db_session, seeded):
+    """Ingest-time month aggregation crosses the budget -> audit row recorded
+    once (idempotent), and the real-time counter reflects the ingested usage."""
+    from datetime import UTC
+    from datetime import datetime as dt
+
+    from app.api.deps import set_month_counter
+    from app.models import AuditLog
+    from app.usage.budget import realtime_budget_check
+    from app.usage.quota import InMemoryMonthCounter
+
+    counter = InMemoryMonthCounter()
+    set_month_counter(counter)
+    try:
+        seeded["sub"].budget_monthly = 8
+        await db_session.commit()
+
+        batch = UsageBatchIn(events=[_event(seeded, i) for i in range(2)])  # 2 x 3.0 = 6
+        result = await ingest_events(db_session, batch)
+        assert result.accepted == 2
+        added = await realtime_budget_check(db_session, counter, result.fresh)
+        assert added == 0  # 6 < 8, not yet crossing
+
+        batch2 = UsageBatchIn(events=[_event(seeded, i) for i in range(10, 12)])  # +6 = 12
+        result2 = await ingest_events(db_session, batch2)
+        added = await realtime_budget_check(db_session, counter, result2.fresh)
+        assert added == 1  # 12 >= 8 -> first crossing audit
+        month = dt.now(UTC).strftime("%Y-%m")
+        assert counter.counts[(month, seeded["tenant"].id)] == 12.0
+
+        # repeat ingest+check (at-least-once reporter replay): no duplicate audit
+        batch3 = UsageBatchIn(events=[_event(seeded, i) for i in range(10, 12)])
+        result3 = await ingest_events(db_session, batch3)
+        assert result3.duplicated == 2
+        added = await realtime_budget_check(db_session, counter, result3.fresh)
+        assert added == 0
+        audits = (await db_session.scalars(
+            select(AuditLog).where(AuditLog.action == "budget.breach_l4"))).all()
+        assert len(audits) == 1
+    finally:
+        set_month_counter(None)

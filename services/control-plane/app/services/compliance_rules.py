@@ -90,7 +90,7 @@ def check_cp18(extractions: dict[str, dict | None]) -> Finding:
     if not all([issue_date, pay_date, trade_date]):
         missing = [n for n, v in [("issue_date", issue_date), ("pay_time", pay_date), ("trade_date", trade_date)] if not v]
         return Finding("CP-18", "needs_review", f"dates missing: {', '.join(missing)}", {"missing": missing})
-    if issue_date <= pay_date and pay_date <= trade_date:
+    if issue_date <= pay_date <= trade_date:
         return Finding("CP-18", "pass", f"order valid: {issue_date} <= {pay_date} <= {trade_date}",
                        {"issue_date": str(issue_date), "pay_time": str(pay_date), "trade_date": str(trade_date)})
     detail = f"invoice {issue_date} / pay {pay_date} / trade {trade_date}"

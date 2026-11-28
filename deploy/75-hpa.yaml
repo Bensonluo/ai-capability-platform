@@ -1,7 +1,11 @@
-# HPA 自动伸缩(交付说明书§6「流量突增 HPA 分钟级扩容」承诺兑现)
-# 能力:CPU 70% 目标,1~4 副本(纯 CPU 推理,无卡约束);
-# 控制面/门户:平台组件基础弹性
-# 注:能力 Deployment 的 replicas 字段与 HPA 并存时以 HPA 为准(deploy yaml 待后续去除固定 replicas)
+# HPA 自动伸缩 —— 仅限 CPU 能力
+# 红线（混部 4 卡机）：
+#   1. GPU 能力(打 nvidia.com/gpu 或后续接入的视频 CV 任务)禁止配 HPA——
+#      扩出的副本会抢卡；GPU 类能力的并发上限由 capability_backends.max_concurrency
+#      (异步队列闸)人工管理，1 张卡 = 1 backend = max_concurrency 1~2
+#   2. 控制面/门户固定 2 副本(20/30 号 yaml 已是 replicas: 2)，不再配 HPA——
+#     单机混部下弹性是噪音，且每个副本多一条并发通道放大 OOM 风险
+# CPU 推理能力(doc-extractor 等)保留 HPA：CPU 70% 目标, 1~4 副本
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -10,45 +14,6 @@ metadata:
 spec:
   scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: doc-extractor }
   minReplicas: 1
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: cv-order-recognizer
-  namespace: cap-platform
-spec:
-  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: cv-order-recognizer }
-  minReplicas: 1
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: control-plane
-  namespace: cap-platform
-spec:
-  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: control-plane }
-  minReplicas: 2
-  maxReplicas: 4
-  metrics:
-    - type: Resource
-      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
----
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: portal
-  namespace: cap-platform
-spec:
-  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: portal }
-  minReplicas: 2
   maxReplicas: 4
   metrics:
     - type: Resource

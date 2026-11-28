@@ -29,3 +29,11 @@ spec:
           annotations:
             summary: "能力 Pod 重启超过 3 次(10 分钟窗口内)"
             description: "{{ $labels.pod }} 重启 {{ $value }} 次"
+        - alert: AsyncTaskQueueBacklog
+          expr: |
+            max by (capability_id) (cap_jobs_oldest_pending_seconds) > 1800
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "异步任务排队积压：最老任务等待超 30 分钟"
+            description: "能力 {{ $labels.capability_id }} 最老 pending 任务已等 {{ $value | humanizeDuration }}，检查后端并发上限与健康状态"

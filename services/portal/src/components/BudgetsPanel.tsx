@@ -1,7 +1,7 @@
 "use client";
 
 /** L4 月预算监控（运营视图）：全租户 月累计 vs 预算 + 超限标记。
- *  数据源 GET /ops/budgets（纯检查报告；降档/通知为运营动作，V1 不自动执行）。
+ *  数据源 GET /ops/budgets（rollup 滞后值 + ingest 实时计数；实时到线 = 任务提交硬闸 429）。
  *  dataviz 规范：状态色带标签不裸色、数字 tabular-nums、meter 4px 细条。 */
 
 import { useCallback, useEffect, useState } from "react";
@@ -12,7 +12,9 @@ function fmt(n: number): string {
 }
 
 function StatusBadge({ row }: { row: TenantBudgetRow }) {
-  const over = row.budget !== null && row.total_quantity > row.budget;
+  // 与任务硬闸同口径:实时用量(优先)到线即"已到限";rollup 是滞后核对值
+  const used = row.used_realtime ?? row.total_quantity;
+  const over = row.budget !== null && used >= row.budget;
   if (row.budget === null) {
     return (
       <span className="inline-flex items-center gap-1.5 text-sm text-fog-600">
@@ -24,7 +26,7 @@ function StatusBadge({ row }: { row: TenantBudgetRow }) {
   return over ? (
     <span className="inline-flex items-center gap-1.5 text-sm text-rose-700">
       <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-      超限
+      到限（新任务将被拒绝）
     </span>
   ) : (
     <span className="inline-flex items-center gap-1.5 text-sm text-emerald-700">
@@ -97,11 +99,12 @@ export default function BudgetsPanel({ refreshKey = 0 }: { refreshKey?: number }
       </div>
 
       <div className="overflow-x-auto mt-4">
-        <table className="w-full min-w-[640px] text-left text-sm">
+        <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="border-b border-rule text-xs text-fog-400">
             <tr>
               <th className="py-2">租户</th>
-              <th className="text-right">本月累计用量</th>
+              <th className="text-right">本月累计（rollup，T+1）</th>
+              <th className="text-right">实时用量</th>
               <th className="text-right">月预算</th>
               <th>预算用量</th>
               <th>状态</th>
@@ -112,6 +115,9 @@ export default function BudgetsPanel({ refreshKey = 0 }: { refreshKey?: number }
               <tr key={row.tenant_id} className="border-b border-rule">
                 <td className="py-2.5">{row.name}</td>
                 <td className="text-right tabular-nums">{fmt(row.total_quantity)}</td>
+                <td className="text-right tabular-nums text-fog-600">
+                  {row.used_realtime === null ? "—" : fmt(row.used_realtime)}
+                </td>
                 <td className="text-right tabular-nums text-fog-600">
                   {row.budget === null ? "不限" : fmt(row.budget)}
                 </td>

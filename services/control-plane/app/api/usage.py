@@ -1,7 +1,7 @@
 """Usage endpoints: batch ingest (service token) + portal queries."""
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,12 +14,13 @@ from app.api.deps import (
     get_day_counter,
     get_db,
     get_gateway_provider,
+    get_month_counter,
     require_admin,
     require_service_token,
 )
 from app.gateway.providers.base import GatewayProvider
 from app.models import Capability, UsageDailyRollup, UsageEvent
-from app.usage.budget import enforce_daily_budget
+from app.usage.budget import enforce_daily_budget, realtime_budget_check
 from app.usage.ingest import IngestResult, UsageBatchIn, ingest_events
 from app.usage.quota import DayCounter
 
@@ -56,6 +57,8 @@ async def post_usage_events(
         ) from exc
     # L3 enforcement (near-real-time; degrades on Redis failure)
     suspended = await enforce_daily_budget(db, counter, provider, result.fresh)
+    # L4 real-time month aggregation + first-crossing breach audit (degrades open)
+    await realtime_budget_check(db, get_month_counter(), result.fresh)
     return IngestOut(
         accepted=result.accepted, duplicated=result.duplicated, suspended_keys=len(suspended)
     )
@@ -160,7 +163,7 @@ async def usage_daily(
     days = max(1, min(days, 90))
     # rollup.day is a UTC date; the query window must use UTC too
     # (local date.today() misses the current day across midnight).
-    since = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
+    since = datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = (
         await db.execute(
             select(

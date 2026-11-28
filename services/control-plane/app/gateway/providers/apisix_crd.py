@@ -196,6 +196,15 @@ def render_route(spec: RouteSpec, namespace: str | None = None) -> dict:
                             "weight": spec.canary_weight,
                         }
                     ],
+                    # Long-payload upstreams (video/CV inference) need
+                    # timeouts above gateway defaults; retries cover
+                    # transient connection errors only.
+                    "timeout": {
+                        "connect": spec.timeout_connect_s,
+                        "read": spec.timeout_read_s,
+                        "send": spec.timeout_send_s,
+                    },
+                    "retries": spec.retries,
                     "authentication": {"enable": True, "type": "keyAuth"},
                     "plugins": _route_plugins(spec),
                 }

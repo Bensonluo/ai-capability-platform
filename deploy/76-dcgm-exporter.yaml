@@ -1,0 +1,63 @@
+# DCGM exporter —— 4 卡混部服务器的 GPU 指标(显存/利用率/温度)进 Prometheus
+# 前置：宿主机已装 NVIDIA 驱动 + nvidia-container-toolkit；k3d 单机混部场景
+# 用法：kubectl apply -f deploy/76-dcgm-exporter.yaml
+# 验证：kubectl -n cap-platform port-forward svc/dcgm-exporter 9400:9400 && curl 127.0.0.1:9400/metrics | grep DCGM_FI_DEV_FB_USED
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: dcgm-exporter
+  namespace: cap-platform
+  labels: { app: dcgm-exporter }
+spec:
+  selector:
+    matchLabels: { app: dcgm-exporter }
+  template:
+    metadata:
+      labels: { app: dcgm-exporter }
+    spec:
+      # 混部单机只有一台 GPU 节点：默认无 selector（NFD 标签在本环境不存在，
+      # 会调度到 0 个节点）。多节点时再按需加 nodeSelector/GPU Operator。
+      hostPID: false
+      containers:
+        - name: dcgm-exporter
+          image: nvcr.io/nvidia/k8s/dcgm-exporter:3.3.5-3.4.1-ubuntu22.04
+          ports: [{ name: metrics, containerPort: 9400 }]
+          securityContext:
+            # DCGM 需要访问主机驱动库与 /proc/driver/nvidia
+            privileged: true
+            runAsUser: 0
+          volumeMounts:
+            - { name: lib, mountPath: /usr/lib/x86_64-linux-gnu, readOnly: true }
+            - { name: proc-driver, mountPath: /proc/driver/nvidia, readOnly: true }
+            - { name: dcgm-sock, mountPath: /tmp/dcgm }
+          args: ["-f", "/etc/dcgm-exporter/dcp-metrics-included.csv"]
+      volumes:
+        - name: lib
+          hostPath: { path: /usr/lib/x86_64-linux-gnu, type: Directory }
+        - name: proc-driver
+          hostPath: { path: /proc/driver/nvidia, type: Directory }
+        - name: dcgm-sock
+          hostPath: { path: /tmp/dcgm, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dcgm-exporter
+  namespace: cap-platform
+  labels: { app: dcgm-exporter }
+spec:
+  selector: { app: dcgm-exporter }
+  ports: [{ name: metrics, port: 9400, targetPort: 9400 }]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dcgm-exporter
+  namespace: cap-platform
+  labels: { release: kps }   # 与 71 号 ServiceMonitor 一致：Prometheus 按 release 标签选取
+spec:
+  selector:
+    matchLabels: { app: dcgm-exporter }
+  endpoints:
+    - port: metrics
+      interval: 15s

@@ -90,6 +90,29 @@ Release flow (gated at each step): `dev → staging → canary → ga`
   rps/p99/error-rate)
 - Rollback is one command; everything is audited
 
+## Step 6 (alternative): Zero-code onboarding for a bare API or a cloud GPU
+
+For an existing FastAPI/bare endpoint you don't want to wrap in the platform
+shell, or a rented cloud GPU exposing plain HTTP:
+
+1. Register the capability with the external endpoint as upstream:
+   `upstream_service: "http://<host>:<port>"` — the platform records it as an
+   `http_endpoint` backend (zone `cloud`) and routes gateway traffic through
+   a per-capability adapter Service (`cap-adapter-<slug>` — one adapter
+   instance fronts exactly one external backend).
+2. Deploy one adapter instance per external backend
+   (`deploy/57-adapter.yaml`, set `ADAPTER_UPSTREAM_URL` + metering dims).
+   The adapter forwards requests verbatim and pushes usage events — the
+   algorithm side changes nothing.
+3. Add more execution points any time via the backends API
+   (`POST /api/v1/capabilities/{slug}/backends`): one row per local GPU card
+   (`k8s_service`, `max_concurrency=1`) or per cloud instance
+   (`http_endpoint`). Local cards and cloud GPUs share one routing pool:
+   weight + health + per-backend concurrency — no distinction.
+4. External endpoints are probed by the control plane every 30s; a failing
+   endpoint drops out of the pool automatically and recovers on the next
+   successful probe.
+
 ---
 
 # Pitfall List (all hit in practice — do not repeat)

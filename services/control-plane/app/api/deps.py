@@ -34,7 +34,7 @@ async def get_db() -> AsyncIterator[AsyncSession]:
 
 
 # L3 daily-quota counter; module-level singleton, injectable in tests.
-from app.usage.quota import DayCounter, build_counter
+from app.usage.quota import DayCounter, MonthCounter, build_counter, build_month_counter
 
 _day_counter: DayCounter | None = None
 
@@ -49,6 +49,22 @@ def get_day_counter() -> DayCounter:
     if _day_counter is None:
         _day_counter = build_counter(get_settings().redis_url)
     return _day_counter
+
+
+# L4 monthly budget counter (real-time ingest aggregation + task-submit gate)
+_month_counter: MonthCounter | None = None
+
+
+def set_month_counter(counter: MonthCounter) -> None:
+    global _month_counter
+    _month_counter = counter
+
+
+def get_month_counter() -> MonthCounter:
+    global _month_counter
+    if _month_counter is None:
+        _month_counter = build_month_counter(get_settings().redis_url)
+    return _month_counter
 
 
 async def require_service_token(x_service_token: str | None = Header(default=None)) -> str:

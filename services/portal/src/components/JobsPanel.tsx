@@ -1,7 +1,8 @@
 "use client";
 
 /** 异步任务面板(§15-⑤ async-job 交互模式):提交/列表/进度/结果。
- *  数据源 /api/v1/jobs(管理面);3s 轮询刷新进行中任务。 */
+ *  数据源 /api/v1/jobs(管理面);3s 轮询刷新进行中任务。
+ *  编排列:尝试次数(重试退避后回到排队)/实际执行的算力后端(卡#id)。 */
 
 import { useCallback, useEffect, useState } from "react";
 import { api, type AsyncJob } from "@/lib/api";
@@ -107,6 +108,7 @@ export default function JobsPanel() {
               <th className="py-2">ID</th>
               <th>类型</th>
               <th>状态</th>
+              <th className="text-right">尝试</th>
               <th className="text-right">进度</th>
               <th>提交时间</th>
               <th>结果</th>
@@ -118,7 +120,15 @@ export default function JobsPanel() {
                 <td className="py-2.5 font-mono text-xs">{j.id}</td>
                 <td className="font-mono text-xs">{j.job_type}</td>
                 <td className={`text-xs ${STATUS_STYLE[j.status] ?? ""}`}>
-                  {STATUS_CN[j.status] ?? j.status}
+                  {j.status === "pending" && j.attempts > 0
+                    ? `重试排队（${j.attempts}/${j.max_attempts}）`
+                    : (STATUS_CN[j.status] ?? j.status)}
+                </td>
+                <td className="text-right tabular-nums text-fog-600">
+                  {j.attempts}/{j.max_attempts}
+                  {j.backend_id !== null && (
+                    <span className="ml-1 font-mono text-[10px] text-fog-400">卡#{j.backend_id}</span>
+                  )}
                 </td>
                 <td className="text-right tabular-nums">{(j.progress * 100).toFixed(0)}%</td>
                 <td className="text-xs tabular-nums text-fog-600">

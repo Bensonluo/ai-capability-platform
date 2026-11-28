@@ -4,8 +4,6 @@ The worker is invoked directly (ASGITransport does not run lifespan);
 upstream calls are stubbed via the same seam as eval_runner.
 """
 
-import base64
-import json
 
 import httpx
 import pytest
@@ -15,8 +13,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.db as db_mod
 import app.services.job_worker as jw
-from app.gateway.providers.base import InMemoryGatewayProvider
 from app.api.deps import get_gateway_provider, set_gateway_provider
+from app.gateway.providers.base import InMemoryGatewayProvider
 from app.main import app
 from app.models import AsyncJob, UsageEvent
 from app.models.base import Base
@@ -77,7 +75,7 @@ async def test_submit_and_worker_executes_with_metering(client, monkeypatch):
         session.add(Capability(slug="doc-extractor", display_name="d", category=__import__("app.models", fromlist=["CapabilityCategory"]).CapabilityCategory.cv,
                                interaction="sync", upstream_service="doc-extractor"))
         await session.commit()
-    calls = _stub_upstream(monkeypatch, [RESP_OK, RESP_OK])
+    _stub_upstream(monkeypatch, [RESP_OK, RESP_OK])
     r = await _submit(client, payload={"inputs": [{"image_b64": "aaaa1111"}, {"image_b64": "bbbb2222"}]})
     assert r.status_code == 201
     job_id = r.json()["id"]
@@ -97,10 +95,9 @@ async def test_submit_and_worker_executes_with_metering(client, monkeypatch):
 
 async def test_progress_persists_mid_run(client, monkeypatch):
     """Per-item progress: handler commits after each item."""
-    from app.services import job_worker as _jw
 
     # single-input variant verifying the progress update
-    calls = _stub_upstream(monkeypatch, [RESP_OK])
+    _stub_upstream(monkeypatch, [RESP_OK])
     r = await _submit(client, payload={"inputs": [{"image_b64": "cccc3333"}]})
     job_id = r.json()["id"]
     await jw.run_worker_tick(db_mod._session_factory)

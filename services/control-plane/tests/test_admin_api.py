@@ -177,17 +177,37 @@ async def test_subscription_create_and_patch(client):
     assert r4.status_code == 404
 
 
-async def test_register_rejects_url_style_upstream(client):
-    """Upstream with http:// fails at CRD render time -> must 422 at input validation."""
+async def test_register_url_upstream_routes_via_adapter(client):
+    """http(s):// upstream = external compute endpoint: accepted, gateway route
+    targets the platform adapter, and the URL lives on the primary backend."""
     r = await client.post(
+        "/api/v1/capabilities",
+        json={
+            "slug": "ext-upstream",
+            "display_name": "X",
+            "category": "cv",
+            "upstream_service": "http://cv-gpu.example.com:8000",
+            "upstream_port": 3000,
+        },
+    )
+    assert r.status_code == 201
+    # gateway route rebuilt from the DB alone points at the adapter
+    from app.api.deps import get_gateway_provider
+
+    spec = get_gateway_provider().routes["ext-upstream"]
+    assert spec.upstream_service == "cap-adapter-ext-upstream"
+    backends = (await client.get("/api/v1/capabilities/ext-upstream/backends")).json()
+    assert backends[0]["kind"] == "http_endpoint"
+    assert backends[0]["address"] == "http://cv-gpu.example.com:8000"
+
+    # malformed URLs (no host) still 422
+    bad = await client.post(
         "/api/v1/capabilities",
         json={
             "slug": "bad-upstream",
             "display_name": "X",
             "category": "cv",
-            "upstream_service": "http://cv-order-recognizer.cap-platform.svc",
-            "upstream_port": 3000,
+            "upstream_service": "http://",
         },
     )
-    assert r.status_code == 422
-    assert "Service" in r.text
+    assert bad.status_code == 422

@@ -47,3 +47,18 @@ spec:
     - port: http
       path: /metrics
       interval: 15s
+
+---
+# 控制面：异步队列深度指标(cap_jobs_*，/metrics)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: control-plane
+  namespace: cap-platform
+  labels: { release: kps }
+spec:
+  selector:
+    matchLabels: { app: control-plane }
+  endpoints:
+    - port: http
+      interval: 30s

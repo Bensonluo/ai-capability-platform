@@ -37,6 +37,28 @@ class Settings(BaseSettings):
     login_max_attempts: int = 5
     login_lockout_seconds: int = 30
 
+    # HMAC key for task callback webhook signatures (falls back to
+    # session_secret when empty)
+    callback_secret: str = ""
+
+    # http_endpoint backend health probe interval (seconds)
+    prober_interval_s: int = 30
+
+    # Task defaults for the business /tasks protocol
+    default_task_timeout_s: int = 3600
+    default_task_max_attempts: int = 3
+
+    # S3-compatible object store for presigned direct uploads (empty = the
+    # upload API returns 503). Works with MinIO / Aliyun OSS / Tencent COS.
+    object_store_endpoint: str = ""  # e.g. oss-cn-hangzhou.aliyuncs.com
+    object_store_bucket: str = ""
+    object_store_access_key: str = ""
+    object_store_secret_key: str = ""
+    object_store_region: str = "us-east-1"
+    object_store_path_style: bool = False  # true for MinIO-style endpoint/bucket
+    upload_url_ttl_s: int = 3600
+    upload_prefix: str = "cap-uploads"
+
     @property
     def service_token_set(self) -> frozenset[str]:
         return frozenset(t.strip() for t in self.usage_service_tokens.split(",") if t.strip())

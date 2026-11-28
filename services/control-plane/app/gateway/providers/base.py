@@ -23,6 +23,13 @@ class RouteSpec:
     # Gateway-side quota (subscription defaults; None = no gateway limit plugin)
     quota_rpm: int | None = None
     quota_concurrency: int | None = None
+    # Upstream timeouts (seconds). Long CV/video inference needs a generous
+    # read timeout — gateway defaults (60s) would 504 mid-inference.
+    timeout_connect_s: int = 5
+    timeout_read_s: int = 300
+    timeout_send_s: int = 300
+    # Upstream retry attempts on connection errors (not on app errors)
+    retries: int = 1
 
 
 @dataclass(frozen=True, slots=True)

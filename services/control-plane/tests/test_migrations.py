@@ -19,6 +19,9 @@ EXPECTED_TABLES = {
     "usage_events",
     "usage_daily_rollups",
     "audit_log",
+    "capability_backends",
+    "async_jobs",
+    "eval_runs",
 }
 
 
@@ -49,3 +52,30 @@ def test_upgrade_and_downgrade_roundtrip(tmp_path, monkeypatch):
     command.downgrade(cfg, "base")
     remaining = _table_names(db)
     assert not (EXPECTED_TABLES & remaining), f"leftover tables: {remaining & EXPECTED_TABLES}"
+
+
+def test_migration_column_parity_with_orm(tmp_path, monkeypatch):
+    """Alembic schema must match the ORM metadata column-for-column.
+
+    This is how migration drift escapes: app tests use create_all, so a
+    column in a migration that no model declares (or vice versa) is invisible
+    until a real migrated database rejects the INSERT.
+    """
+    from app.models import AsyncJob, CapabilityBackend
+
+    db = tmp_path / "parity.db"
+    monkeypatch.setenv("CAP_DATABASE_URL", f"sqlite+aiosqlite:///{db}")
+    cfg = _alembic_config(db)
+    command.upgrade(cfg, "head")
+
+    with sqlite3.connect(db) as conn:
+        for model in (AsyncJob, CapabilityBackend):
+            table = model.__tablename__
+            migrated_cols = {
+                row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            orm_cols = {c.name for c in model.__table__.columns}
+            assert migrated_cols == orm_cols, (
+                f"{table}: migration-only={migrated_cols - orm_cols}, "
+                f"orm-only={orm_cols - migrated_cols}"
+            )

@@ -5,8 +5,10 @@ subscription's quota_daily suspends the workspace's active keys (gateway
 consumers revoked -> 401). Near-real-time: bursts may overshoot by at most
 one batch window. Recovery via PATCH /keys/{id} status=active.
 
-L4: post-rollup tenant monthly budget check - pure reporting, no automatic
-enforcement in V1.
+L4: tenant monthly budget - the month counter (MonthCounter) is incremented
+in near real time at usage ingest; task submit rejects new work for tenants
+already at/over budget (soft-stop). The post-rollup check remains as the
+reconciling source of truth and records audit breaches.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from app.models import (
     UsageDailyRollup,
     Workspace,
 )
-from app.usage.quota import DayCounter, day_key
+from app.usage.quota import DayCounter, day_key, month_key
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,36 @@ class TenantBudgetRow:
     name: str
     total_quantity: float
     budget: float | None  # None = unlimited
+    # Real-time month usage from the ingest counter (lagging rollup is
+    # total_quantity); None = counter unavailable
+    used_realtime: float | None = None
+
+
+async def tenant_month_budget(
+    session: AsyncSession, tenant_id: int
+) -> tuple[str, float | None]:
+    """(month, tightest active-subscription monthly budget) for one tenant.
+
+    None = unlimited. Used by the task-submit hard gate (real-time check
+    against the MonthCounter, not against lagging rollups).
+    """
+    month = _dt.datetime.now(_dt.UTC).date().replace(day=1).strftime("%Y-%m")
+    ws_ids = (
+        await session.scalars(select(Workspace.id).where(Workspace.tenant_id == tenant_id))
+    ).all()
+    if not ws_ids:
+        return month, None
+    subs = list(
+        await session.scalars(
+            select(Subscription).where(
+                Subscription.workspace_id.in_(ws_ids),
+                Subscription.status == SubscriptionStatus.active,
+                Subscription.budget_monthly > 0,
+            )
+        )
+    )
+    budgets = [float(s.budget_monthly) for s in subs if s.budget_monthly]
+    return month, (min(budgets) if budgets else None)
 
 
 async def _month_sums_and_budgets(
@@ -169,11 +201,59 @@ async def record_budget_breaches(
     return added
 
 
-async def monthly_overview(session: AsyncSession) -> tuple[str, list[TenantBudgetRow]]:
+async def realtime_budget_check(
+    session: AsyncSession,
+    month_counter,  # MonthCounter
+    events: list,  # UsageEventIn (fresh, already inserted)
+) -> int:
+    """Real-time L4 aggregation + crossing audit (called from usage ingest).
+
+    INCRs each fresh event's quantity into the tenant month counter, then
+    records an audit breach the first time a tenant crosses its monthly
+    budget — without waiting for the daily rollup. Counter failures fail
+    open (logged); audit lookup uses the same idempotency as the rollup path.
+    Returns the number of NEW breach audit rows.
+    """
+    if not events:
+        return 0
+    month = month_key(_dt.datetime.now(_dt.UTC))
+    by_tenant: dict[int, float] = {}
+    for e in events:
+        if e.tenant_id:
+            by_tenant[e.tenant_id] = by_tenant.get(e.tenant_id, 0.0) + float(e.quantity)
+    if not by_tenant:
+        return 0
+
+    crossed: list[BudgetBreach] = []
+    for tenant_id, quantity in by_tenant.items():
+        try:
+            total = await month_counter.incr_month(month, tenant_id, quantity)
+        except Exception:  # noqa: BLE001 — metering degrade, never block ingest
+            log.warning("month counter unavailable — real-time budget check skipped")
+            return 0
+        _, budget = await tenant_month_budget(session, tenant_id)
+        if budget is not None and total >= budget:
+            crossed.append(
+                BudgetBreach(tenant_id=tenant_id, month=month,
+                             total_quantity=round(total, 4), budget=budget)
+            )
+            log.warning(
+                "L4 real-time budget crossing: tenant=%s month=%s total=%.1f >= budget=%.1f",
+                tenant_id, month, total, budget,
+            )
+    if not crossed:
+        return 0
+    return await record_budget_breaches(session, crossed, month)
+
+
+async def monthly_overview(
+    session: AsyncSession, month_counter=None
+) -> tuple[str, list[TenantBudgetRow]]:
     """L4 overview: month totals and budgets for all tenants.
 
     Coverage = tenants with a month rollup or a positive budget; budget None
-    means unlimited. Breach = total > budget (budget not None).
+    means unlimited. Breach = total > budget (budget not None). When a
+    MonthCounter is passed, used_realtime carries the ingest-time aggregate.
     """
     month, totals, budgets = await _month_sums_and_budgets(session)
     tenant_ids = set(totals) | set(budgets)
@@ -186,12 +266,20 @@ async def monthly_overview(session: AsyncSession) -> tuple[str, list[TenantBudge
             )
         ).all()
     )
+    realtime: dict[int, float] = {}
+    if month_counter is not None:
+        for tid in sorted(tenant_ids):
+            try:
+                realtime[tid] = await month_counter.get_month(month, tid)
+            except Exception:  # noqa: BLE001 — counter degrade: column just stays None
+                break
     rows = [
         TenantBudgetRow(
             tenant_id=tid,
             name=names.get(tid, f"tenant-{tid}"),
             total_quantity=round(totals.get(tid, 0.0), 4),
             budget=budgets.get(tid),
+            used_realtime=realtime.get(tid),
         )
         for tid in sorted(tenant_ids)
     ]

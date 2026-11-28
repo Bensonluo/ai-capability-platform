@@ -437,7 +437,7 @@ async def test_l4_breach_records_audit_once(client, monkeypatch):
         "/api/v1/subscriptions",
         json={"workspace_id": 1, "capability_id": 1, "budget_monthly": 2},
     )
-    assert sub.status_code == 201, r.text if hasattr(r, "text") else sub.text
+    assert sub.status_code == 201, sub.text
 
     now = datetime.now(_UTC)
     async with db_mod.get_session_factory()() as session:

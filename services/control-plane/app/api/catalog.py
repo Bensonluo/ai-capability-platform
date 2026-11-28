@@ -5,11 +5,17 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
-from app.models import Capability, CapabilityStatus, CapabilityVersion, VersionStatus
+from app.models import (
+    Capability,
+    CapabilityBackend,
+    CapabilityStatus,
+    CapabilityVersion,
+    VersionStatus,
+)
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
@@ -40,6 +46,8 @@ class CapabilityOut(BaseModel):
     # implementation status
     implementation: str = "mock"
     latest_version: str | None = None
+    # Compute pool summary (detail only, sanitized: no backend addresses).
+    pool: dict[str, Any] | None = None
 
     model_config = {"from_attributes": True}
 
@@ -84,6 +92,38 @@ async def get_capability(slug: str, db: AsyncSession = Depends(get_db)) -> Capab
         )
     ).first()
     item.latest_version = latest.version if latest else None
+    backends = (
+        await db.execute(
+            select(
+                CapabilityBackend.zone,
+                func.count(),
+                func.sum(
+                    case(
+                        (
+                            CapabilityBackend.healthy.is_(True)
+                            & CapabilityBackend.enabled.is_(True),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .where(CapabilityBackend.capability_id == cap.id)
+            .group_by(CapabilityBackend.zone)
+        )
+    ).all()
+    if backends:
+        item.pool = {
+            "total": sum(int(n or 0) for _, n, _ in backends),
+            "healthy": sum(int(h or 0) for _, _, h in backends),
+            "zones": {
+                (z.value if hasattr(z, "value") else str(z)): {
+                    "total": int(n or 0),
+                    "healthy": int(h or 0),
+                }
+                for z, n, h in backends
+            },
+        }
     return item
 
 

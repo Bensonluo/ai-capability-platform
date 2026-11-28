@@ -158,6 +158,31 @@ export default async function CapabilityDetailPage({
       </p>
       <CapabilityStats slug={cap.slug} />
 
+      {/* 算力池摘要（脱敏，无地址）：本地卡 / 云 GPU 健康数 */}
+      {cap.pool && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-rule bg-card px-4 py-3 text-sm">
+          <span className="text-xs font-medium text-fog-600">算力池</span>
+          <span>
+            执行点{" "}
+            <span className={`font-semibold tabular-nums ${cap.pool.healthy === 0 ? "text-amber-700" : ""}`}>
+              {cap.pool.healthy}/{cap.pool.total}
+            </span>{" "}
+            <span className="text-xs text-fog-400">健康</span>
+          </span>
+          {Object.entries(cap.pool.zones).map(([zone, s]) => (
+            <span key={zone} className="text-xs text-fog-600">
+              {zone === "local" ? "本地卡" : zone === "cloud" ? "云 GPU" : zone}{" "}
+              <span className="tabular-nums">
+                {s.healthy}/{s.total}
+              </span>
+            </span>
+          ))}
+          <span className="text-xs text-fog-400">
+            {cap.pool.healthy === 0 ? "全部不健康：调用将失败，任务会排队等待恢复" : "不健康执行点自动摘出路由池"}
+          </span>
+        </div>
+      )}
+
       <div className="mt-5 flex flex-wrap gap-3">
         <Link
           href={`/playground?capability=${cap.slug}`}

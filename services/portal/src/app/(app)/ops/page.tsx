@@ -26,14 +26,15 @@ export default function OpsPage() {
         L4 租户月预算（日 rollup 聚合口径，UTC 月；超限不自动降档，由运营决策）
       </p>
 
-      {/* 实时健康(§15-② 门户原生监控):数据源 Prometheus 服务端代理,缺失降级 */}
+      {/* 实时健康(§15-② 门户原生监控):控制面 24h 聚合 + Prometheus 实时,双源独立降级 */}
       <div className="mt-8">
         <h2 className="text-lg font-semibold">实时健康（按能力切面）</h2>
         <p className="mt-1 text-sm text-fog-600">
-          网关 5m QPS / 能力内核 P99 / 错误率 —— SRE 深潜用 Grafana(vanilla),产品看板在此
+          24h 调用量 / 成功率 / 延迟 / 异步排队 / 算力池健康 + 网关 5m QPS 与错误率 ——
+          SRE 深潜用 Grafana(vanilla),产品看板在此
         </p>
         <div className="mt-4">
-          <LiveMonitorPanel />
+          <LiveMonitorPanel refreshKey={refreshKey} />
         </div>
       </div>
 

@@ -8,11 +8,11 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-import app.db as db_mod
 import app.api.auth as auth_mod
+import app.db as db_mod
 import app.services.auth as svc_auth
-from app.gateway.providers.base import InMemoryGatewayProvider
 from app.api.deps import get_gateway_provider, set_gateway_provider
+from app.gateway.providers.base import InMemoryGatewayProvider
 from app.main import app
 from app.models.base import Base
 from app.services.auth import LoginThrottle, issue_token, verify_token
@@ -97,11 +97,12 @@ async def test_invalid_and_tampered_tokens(client, enforced):
     r2 = await _register_capability(client, token=tok)
     assert r2.status_code == 401
     # correctly signed but expired
-    import time
-    from app.services.auth import _b64, _unb64, TOKEN_PREFIX
-    import json as _json
     import hashlib as _h
     import hmac as _hmac
+    import json as _json
+    import time
+
+    from app.services.auth import TOKEN_PREFIX, _b64
 
     payload = {"iat": int(time.time()) - 100, "exp": int(time.time()) - 50}
     body = _b64(_json.dumps(payload).encode())

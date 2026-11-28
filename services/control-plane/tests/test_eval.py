@@ -3,7 +3,6 @@
 Upstream calls are stubbed via the eval_runner seam.
 """
 
-import json
 
 import httpx
 import pytest
@@ -16,7 +15,7 @@ import app.models
 from app.api.deps import get_gateway_provider, set_gateway_provider
 from app.gateway.providers.base import InMemoryGatewayProvider
 from app.main import app
-from app.models import AuditLog, EvalRun
+from app.models import AuditLog
 from app.models.base import Base
 
 
@@ -109,7 +108,7 @@ async def test_eval_run_pass_and_audit(client, monkeypatch):
     # audit recorded
     async with db_mod.get_session_factory()() as session:
         audits = (
-            (await session.scalars(select(AuditLog).where(AuditLog.action == "version.eval_run")))
+            await session.scalars(select(AuditLog).where(AuditLog.action == "version.eval_run"))
         ).all()
         assert len(audits) == 1
         assert audits[0].detail["passed"] is True

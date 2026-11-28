@@ -24,6 +24,7 @@ from app.models import (
     EvalRun,
     VersionStatus,
 )
+from app.services.backends import ADAPTER_PORT, adapter_service_name, ensure_primary_backend
 from app.services.eval_runner import latest_passing_run, run_eval
 
 router = APIRouter(prefix="/api/v1", tags=["capabilities"], dependencies=[Depends(require_admin)])
@@ -60,14 +61,21 @@ class CapabilityCreate(BaseModel):
 
     @field_validator("upstream_service")
     @classmethod
-    def _upstream_is_service_name(cls, v: str | None) -> str | None:
-        """upstream_service must be a bare K8s Service name (DNS-1123, no scheme)."""
+    def _upstream_is_service_or_url(cls, v: str | None) -> str | None:
+        """upstream_service is a bare K8s Service name (DNS-1123) or an
+        http(s):// URL for an external compute endpoint (cloud GPU / bare API).
+        URL upstreams are served through the platform adapter."""
         if not v:
+            return v
+        if v.startswith(("http://", "https://")):
+            if not re.fullmatch(r"https?://[A-Za-z0-9._~-]+(:\d{1,5})?(/.*)?", v):
+                raise ValueError("upstream_service URL must be http(s)://host[:port][/path]")
             return v
         name = v.lower().replace("_", "-")
         if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", name):
             raise ValueError(
-                "upstream_service must be an in-cluster Service name (DNS-1123, no http:// prefix)"
+                "upstream_service must be an in-cluster Service name (DNS-1123) "
+                "or an http(s):// external endpoint URL"
             )
         return name
 
@@ -166,6 +174,13 @@ async def create_capability(
     dup = (await db.scalars(select(Capability).where(Capability.slug == body.slug))).first()
     if dup is not None:
         raise HTTPException(status_code=409, detail="slug already registered")
+    upstream = body.upstream_service or body.slug
+    # External endpoint: gateway routes target the platform adapter; the real
+    # URL lives on the primary backend row (source of truth for adapter/prober).
+    if upstream.startswith(("http://", "https://")):
+        stored_service, stored_port = adapter_service_name(body.slug), ADAPTER_PORT
+    else:
+        stored_service, stored_port = upstream, body.upstream_port
     cap = Capability(
         slug=body.slug,
         display_name=body.display_name,
@@ -174,14 +189,18 @@ async def create_capability(
         owner_contact=body.owner_contact,
         description=body.description,
         status=CapabilityStatus.dev,
-        upstream_service=body.upstream_service or body.slug,
-        upstream_port=body.upstream_port,
+        upstream_service=stored_service,
+        upstream_port=stored_port,
         pricing=body.pricing,
         interaction=body.interaction,
         implementation=body.implementation,
     )
     db.add(cap)
     await db.flush()
+    # Primary execution point: one row per schedulable backend; more rows can
+    # be added via the backends API (extra cards, cloud instances). Pass the
+    # raw upstream (pre-rewrite) so the URL lands on the backend row.
+    await ensure_primary_backend(db, cap, upstream=upstream)
     provider.upsert_route(
         cap,
         RouteSpec(
@@ -364,9 +383,12 @@ async def promote_version(
         )
     target = next(iter(allowed))  # single forward step per state
     # Eval gate: manual eval_baseline or a passing run (either suffices)
-    if target in (VersionStatus.canary, VersionStatus.ga) and v.eval_baseline is None:
-        if await latest_passing_run(db, v.id) is None:
-            raise HTTPException(
+    if (
+        target in (VersionStatus.canary, VersionStatus.ga)
+        and v.eval_baseline is None
+        and await latest_passing_run(db, v.id) is None
+    ):
+        raise HTTPException(
                 status_code=422,
                 detail="eval evidence required before canary/ga promotion: "
                 "upload eval_baseline or run a passing eval (POST /versions/{id}/eval-runs)",

@@ -93,6 +93,11 @@ export interface CapabilitySummary {
   interaction: "sync" | "stream" | "async-job"; // 交互模式三件套(§15-⑤)
   implementation: "real" | "mock"; // 实现状态(§15 目录诚实标注)
   latest_version?: string | null;
+  pool?: {
+    total: number;
+    healthy: number;
+    zones: Record<string, { total: number; healthy: number }>;
+  } | null; // 算力池摘要(脱敏,无地址)
 }
 
 export interface KeyRecord {
@@ -181,6 +186,7 @@ export interface TenantBudgetRow {
   name: string;
   total_quantity: number;
   budget: number | null; // null = 不限（无正预算订阅）
+  used_realtime: number | null; // 实时月用量(ingest 计数);null = 计数器不可用
 }
 
 export interface BudgetsReport {
@@ -232,6 +238,42 @@ export interface UsageDailyRow {
 }
 
 // §15-⑤ 异步任务(async-job 交互模式底座)
+export interface DashboardQueueRow {
+  capability_id: number | null;
+  pending: number;
+  running: number;
+  oldest_pending_seconds: number | null;
+}
+
+export interface DashboardQueue {
+  total_pending: number;
+  total_running: number;
+  rows: DashboardQueueRow[];
+}
+
+// GET /api/v1/dashboard/overview —— 24h 窗口聚合 + 队列 + 算力池健康
+export interface DashboardCapabilityRow {
+  slug: string;
+  display_name: string;
+  status: CapabilityStatus;
+  implementation: "real" | "mock";
+  interaction: "sync" | "stream" | "async-job";
+  calls_window: number;
+  success_rate: number | null; // 0-1，null = 窗口内无流量
+  p50_ms: number | null;
+  p95_ms: number | null;
+  queue_pending: number;
+  queue_running: number;
+  backends_total: number;
+  backends_healthy: number;
+}
+
+export interface DashboardOverview {
+  window_hours: number;
+  capabilities: DashboardCapabilityRow[];
+  queue: DashboardQueue;
+}
+
 export interface AsyncJob {
   id: number;
   job_type: string;
@@ -243,4 +285,10 @@ export interface AsyncJob {
   created_by: string;
   created_at: string;
   finished_at: string | null;
+  attempts: number;
+  max_attempts: number;
+  backend_id: number | null;
+  capability_id: number | null;
+  api_key_prefix: string | null;
+  idempotency_key: string | null;
 }

@@ -1,0 +1,59 @@
+# Platform adapter —— 裸 API / 云端 GPU 端点的通用纳管容器
+# 一个 adapter 实例 = 一个外部后端（算法团队的裸 FastAPI 或租用云 GPU 的 HTTP 端点）
+# 关键约定：每个外部能力一份本模板，Service 名必须是 cap-adapter-<slug>
+# （控制面把该能力的网关路由指向这个名字，共享单实例会串路由）——
+# apply 时改 name/selector，或用 sed 替换后应用。
+# 用法：
+#   1. 能力注册时 upstream_service 填 http(s)://外部地址 —— 平台自动建 http_endpoint 后端，
+#      网关路由指向本 Service（cap-adapter:8300）
+#   2. 算法侧零代码改动；业务方仍走 /api/<slug>/ 网关路径（换 BaseURL + API Key 即可）
+#   3. 计量：成功调用按 ADAPTER_METERING_DIM 上报 usage（维度如 image_count/frame_count）
+# 构建镜像：docker build -t cap/adapter:0.1.0 services/adapter/ && k3d image import cap/adapter:0.1.0 -c cap-spike
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cap-adapter
+  namespace: cap-platform
+  labels: { app: cap-adapter }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: cap-adapter }
+  template:
+    metadata:
+      labels: { app: cap-adapter }
+    spec:
+      containers:
+        - name: adapter
+          image: cap/adapter:0.1.0
+          ports: [{ containerPort: 8300 }]
+          env:
+            # 被纳管的裸 API / 云 GPU 端点（每个外部后端一个 adapter 实例）
+            - { name: ADAPTER_UPSTREAM_URL, value: "http://REPLACE_WITH_BARE_API_HOST:PORT" }
+            - { name: ADAPTER_TIMEOUT_S, value: "300" }
+            # 计量维度（留空 = 不上报）
+            - { name: ADAPTER_METERING_DIM, value: "image_count" }
+            - { name: ADAPTER_METERING_QUANTITY, value: "1.0" }
+            - { name: CAP_USAGE_ENDPOINT, value: "http://control-plane:8100/api/v1/usage/events" }
+            - name: CAP_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: cap-secrets, key: usage-service-token } }
+            - { name: CAP_CAPABILITY_ID, value: "0" }   # 注册后回填
+            - { name: CAP_TENANT_ID, value: "1" }
+            - { name: CAP_WORKSPACE_ID, value: "1" }
+          readinessProbe:
+            httpGet: { path: /adapter/healthz, port: 8300 }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "100m", memory: 128Mi }
+            limits: { cpu: "500m", memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cap-adapter
+  namespace: cap-platform
+  labels: { app: cap-adapter }
+spec:
+  selector: { app: cap-adapter }
+  ports: [{ name: http, port: 8300, targetPort: 8300 }]

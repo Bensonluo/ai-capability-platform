@@ -4,19 +4,23 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
+from app.api.backends import router as backends_router
 from app.api.capabilities import router as capabilities_router
 from app.api.catalog import router as catalog_router
+from app.api.dashboard import router as dashboard_router
 from app.api.health import router as health_router
 from app.api.jobs import router as jobs_router
 from app.api.keys import router as keys_router
 from app.api.ops import router as ops_router
 from app.api.subscriptions import router as subscriptions_router
+from app.api.tasks import router as tasks_router
 from app.api.tenants import router as tenants_router
 from app.api.tenants import workspaces_router
+from app.api.uploads import router as uploads_router
 from app.api.usage import router as usage_router
 from app.config import get_settings
 
@@ -56,14 +60,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # async-job worker: in-process loop, optimistic-lock claiming
     import asyncio
 
+    from app.config import get_settings as _settings
     from app.db import get_session_factory
+    from app.services.backends import backend_prober_loop
     from app.services.job_worker import worker_loop
 
-    worker_task = asyncio.create_task(worker_loop(get_session_factory(), interval_s=2.0))
+    factory = get_session_factory()
+    worker_task = asyncio.create_task(worker_loop(factory, interval_s=2.0))
+    prober_task = asyncio.create_task(
+        backend_prober_loop(factory, interval_s=float(_settings().prober_interval_s))
+    )
     try:
         yield
     finally:
         worker_task.cancel()
+        prober_task.cancel()
 
 
 def create_app() -> FastAPI:
@@ -87,6 +98,9 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(catalog_router)
     app.include_router(jobs_router)
+    app.include_router(tasks_router)
+    app.include_router(uploads_router)
+    app.include_router(backends_router)
     app.include_router(keys_router)
     app.include_router(usage_router)
     app.include_router(subscriptions_router)
@@ -94,6 +108,18 @@ def create_app() -> FastAPI:
     app.include_router(workspaces_router)
     app.include_router(capabilities_router)
     app.include_router(ops_router)
+    app.include_router(dashboard_router)
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        try:
+            from app.metrics import metrics_response
+
+            body, content_type = metrics_response()
+        except ImportError:
+            body, content_type = b"", "text/plain"
+        return Response(content=body, media_type=content_type)
+
     return app
 
 
