@@ -99,10 +99,20 @@ async def test_pick_backend_weight_order_and_unhealthy_skipped(db_session):
 
 
 async def test_backend_url_shapes(db_session):
-    assert backend_url(CapabilityBackend(kind=BackendKind.k8s_service, address="svc", port=3000)) \
-        == "http://svc:3000"
-    assert backend_url(CapabilityBackend(kind=BackendKind.http_endpoint,
-                                         address="http://1.2.3.4:8000")) == "http://1.2.3.4:8000"
+    """The worker must hit the inference endpoint, never the bare Service root."""
+    def svc(path="/predict", port=3000):
+        return CapabilityBackend(kind=BackendKind.k8s_service, address="svc", port=port,
+                                 call_path=path)
+
+    def endpoint(address):
+        return CapabilityBackend(kind=BackendKind.http_endpoint, address=address)
+
+    assert backend_url(svc()) == "http://svc:3000/predict"
+    assert backend_url(svc(path="/analyze")) == "http://svc:3000/analyze"
+    # http_endpoint: verbatim when it already carries a path, call_path otherwise
+    assert backend_url(endpoint("http://1.2.3.4:8000")) == "http://1.2.3.4:8000/predict"
+    assert backend_url(endpoint("http://1.2.3.4:8000/")) == "http://1.2.3.4:8000/predict"
+    assert backend_url(endpoint("http://1.2.3.4:8000/analyze")) == "http://1.2.3.4:8000/analyze"
 
 
 # ---- HTTP API ----

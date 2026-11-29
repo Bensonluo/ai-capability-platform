@@ -107,7 +107,8 @@ shell, or a rented cloud GPU exposing plain HTTP:
 3. Add more execution points any time via the backends API
    (`POST /api/v1/capabilities/{slug}/backends`): one row per local GPU card
    (`k8s_service`, `max_concurrency=1`) or per cloud instance
-   (`http_endpoint`). Local cards and cloud GPUs share one routing pool:
+   (`http_endpoint`). Async tasks call each backend at its `call_path`
+   (default `/predict`; set it if your API lives elsewhere). Local cards and cloud GPUs share one routing pool:
    weight + health + per-backend concurrency — no distinction.
 4. External endpoints are probed by the control plane every 30s; a failing
    endpoint drops out of the pool automatically and recovers on the next

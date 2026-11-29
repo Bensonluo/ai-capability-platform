@@ -4,6 +4,7 @@ The worker runs via run_worker_tick directly (ASGITransport skips lifespan);
 upstream calls and callbacks are stubbed at the seams.
 """
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -17,6 +18,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+import app.api.tasks as tasks_module
 import app.db as db_mod
 import app.services.job_worker as jw
 from app.api.deps import set_gateway_provider
@@ -34,6 +36,7 @@ from app.models import (
 )
 from app.models.base import Base
 from app.services.keys import generate_api_key
+from tests.fake_upstream import FakeUpstream
 
 RESP_OK = httpx.Response(
     200,
@@ -116,7 +119,7 @@ async def test_submit_rejects_bad_key(client):
 async def test_submit_and_execute_with_backend_assignment(client, monkeypatch):
     calls: list[dict] = []
 
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         calls.append({"url": url, "headers": headers or {}})
         return RESP_OK
 
@@ -144,7 +147,7 @@ async def test_submit_and_execute_with_backend_assignment(client, monkeypatch):
 
 
 async def test_poll_returns_result_and_error_masking(client, monkeypatch):
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         return RESP_OK
 
     monkeypatch.setattr(jw, "_post_json", fake_post)
@@ -189,7 +192,7 @@ async def test_gate_blocks_second_task_when_backend_full(client, monkeypatch):
     class SlowResp(httpx.Response):
         pass
 
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         if released:
             return RESP_OK
         await __import__("asyncio").sleep(3600)  # simulated long video inference
@@ -229,7 +232,7 @@ async def test_gate_blocks_second_task_when_backend_full(client, monkeypatch):
 async def test_transient_failure_retries_then_succeeds(client, monkeypatch):
     attempts = {"n": 0}
 
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         attempts["n"] += 1
         if attempts["n"] == 1:
             raise httpx.ConnectError("boom")
@@ -285,7 +288,7 @@ async def test_bad_payload_dead_letters_immediately(client):
 
 
 async def test_upstream_5xx_dead_letters_after_max_attempts(client, monkeypatch):
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         return httpx.Response(500, request=httpx.Request("POST", "http://x"))
 
     monkeypatch.setattr(jw, "_post_json", fake_post)
@@ -326,7 +329,7 @@ def _no_dns(monkeypatch):
 async def test_callback_fired_on_terminal_state(client, monkeypatch):
     callbacks: list[dict] = []
 
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         return RESP_OK
 
     monkeypatch.setattr(jw, "_post_json", fake_post)
@@ -363,7 +366,7 @@ async def test_callback_fired_on_terminal_state(client, monkeypatch):
 
 async def test_callback_fired_on_dead_letter(client, monkeypatch):
     """Terminal failure also delivers the callback, with status=failed."""
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         return httpx.Response(500, request=httpx.Request("POST", "http://x"))
 
     monkeypatch.setattr(jw, "_post_json", fake_post)
@@ -416,7 +419,7 @@ async def test_callback_url_rejects_internal_targets(client, monkeypatch):
 async def test_stale_running_job_reclaimed(client, monkeypatch):
     """Running jobs past the reclaim window re-pend; fresh claims survive."""
 
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         return RESP_OK
 
     monkeypatch.setattr(jw, "_post_json", fake_post)
@@ -451,7 +454,7 @@ async def test_stale_running_job_reclaimed(client, monkeypatch):
 
 async def test_timeout_dead_letters_when_attempts_exhausted(client, monkeypatch):
     """wait_for(timeout_s) cancels the handler; a single-attempt task dead-letters."""
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         await __import__("asyncio").sleep(3600)
         return RESP_OK
 
@@ -480,7 +483,7 @@ async def test_timeout_dead_letters_when_attempts_exhausted(client, monkeypatch)
 async def test_idempotent_submit_returns_original(client, monkeypatch):
     """Same (API key, Idempotency-Key) returns the original task_id; the
     job is stored once — client retries never double-execute a GPU job."""
-    async def fake_post(url, payload, headers=None):
+    async def fake_post(url, payload, headers=None, timeout_s=None):
         return RESP_OK
 
     monkeypatch.setattr(jw, "_post_json", fake_post)
@@ -585,3 +588,100 @@ async def test_budget_gate_fails_open_without_counter(client, monkeypatch):
         assert r.status_code == 201
     finally:
         set_month_counter(None)
+
+
+# ---- main path over real HTTP (no stubbed upstream) ----
+
+
+@pytest.fixture
+async def upstream():
+    up = await FakeUpstream().start()
+    try:
+        yield up
+    finally:
+        await up.stop()
+
+
+async def _point_backend_at(session, slug: str, port: int) -> None:
+    backend = (
+        await session.scalars(
+            select(CapabilityBackend)
+            .join(Capability, Capability.id == CapabilityBackend.capability_id)
+            .where(Capability.slug == slug)
+        )
+    ).first()
+    backend.address, backend.port = "127.0.0.1", port
+    await session.commit()
+
+
+async def test_real_http_end_to_end_with_gateway_apikey_header(client, upstream):
+    """Submit -> claim -> real HTTP call to the backend's inference path ->
+    result, authenticated with the same `apikey` header as the gateway."""
+    upstream.delay = 0.3
+    async with db_mod.get_session_factory()() as session:
+        key, slug = await _seed(session)
+        await _point_backend_at(session, slug, upstream.port)
+
+    r = await client.post(
+        "/api/v1/tasks",
+        headers={"apikey": key},
+        json={"capability_slug": slug, "request": {"video_url": "s3://b/v.mp4"}, "timeout_s": 30},
+    )
+    assert r.status_code == 201, r.text
+    task_id = r.json()["task_id"]
+    assert await jw.run_worker_tick(db_mod._session_factory) == task_id
+
+    g = await client.get(f"/api/v1/tasks/{task_id}", headers={"apikey": key})
+    assert g.status_code == 200
+    assert g.json()["status"] == "completed"
+    assert g.json()["result"]["ok"] is True
+    assert [q["path"] for q in upstream.requests] == ["/predict"]  # not the Service root
+    assert upstream.requests[0]["body"] == {"video_url": "s3://b/v.mp4"}
+    assert upstream.requests[0]["consumer"] == key[:8]
+
+
+async def test_both_key_headers_accepted_unknown_header_rejected(client):
+    async with db_mod.get_session_factory()() as session:
+        key, slug = await _seed(session)
+    body = {"capability_slug": slug, "request": {}}
+    ok_gateway = await client.post("/api/v1/tasks", headers={"apikey": key}, json=body)
+    ok_alias = await client.post("/api/v1/tasks", headers={"X-API-Key": key}, json=body)
+    assert ok_gateway.status_code == 201 and ok_alias.status_code == 201
+    bad = await client.post("/api/v1/tasks", headers={"api-key": key}, json=body)
+    assert bad.status_code == 401
+
+
+async def test_concurrent_submits_same_idempotency_key_return_one_task(client, upstream, monkeypatch):
+    """Two simultaneous requests with one Idempotency-Key both get the same
+    task (never a 500, never two GPU jobs). A barrier forces the race: both
+    pass the lookup before either inserts."""
+    both_arrived = asyncio.Barrier(2)
+
+    async def gate(db, tenant_id):
+        await both_arrived.wait()
+
+    monkeypatch.setattr(tasks_module, "_reject_if_over_budget", gate)
+    async with db_mod.get_session_factory()() as session:
+        key, slug = await _seed(session)
+        await _point_backend_at(session, slug, upstream.port)
+
+    body = {"capability_slug": slug, "request": {"video_url": "s3://b/v.mp4"}}
+    headers = {"apikey": key, "Idempotency-Key": "retry-storm-1"}
+    r1, r2 = await asyncio.gather(
+        client.post("/api/v1/tasks", json=body, headers=headers),
+        client.post("/api/v1/tasks", json=body, headers=headers),
+    )
+    assert r1.status_code == 201, r1.text
+    assert r2.status_code == 201, r2.text
+    assert r1.json()["task_id"] == r2.json()["task_id"]
+
+    async with db_mod.get_session_factory()() as session:
+        from sqlalchemy import func
+
+        n = await session.scalar(
+            select(func.count()).select_from(AsyncJob).where(AsyncJob.api_key_id.is_not(None))
+        )
+    assert n == 1
+    # and the worker executes it exactly once
+    await jw.run_worker_tick(db_mod._session_factory)
+    assert len(upstream.requests) == 1

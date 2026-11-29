@@ -45,6 +45,10 @@ class CapabilityBackend(TimestampMixin, Base):
     address: Mapped[str] = mapped_column(String(300), nullable=False)
     # Service port for k8s_service; 0 (unused) for http_endpoint
     port: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Request path of the inference endpoint, e.g. "/predict". Appended to the
+    # Service address for k8s_service; for http_endpoint only when the address
+    # itself carries no path.
+    call_path: Mapped[str] = mapped_column(String(200), default="/predict", nullable=False)
     # Max concurrent in-flight tasks on this backend; a GPU card is typically 1
     max_concurrency: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     # Routing pool weight (higher = preferred); enabled=False removes from pool

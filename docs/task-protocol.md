@@ -15,9 +15,13 @@ polling plus an optional signed webhook.
 
 ## Submit
 
+Authenticate with the same `apikey` header you already use for sync calls —
+moving a workload here is a base URL change, not a new credential format.
+(`X-API-Key` is accepted as an alias.)
+
 ```bash
 curl -X POST https://<gateway>/api/v1/tasks \
-  -H "X-API-Key: cap_xxxxxxxxxxxx" \
+  -H "apikey: cap_xxxxxxxxxxxx" \
   -H "Content-Type: application/json" \
   -d '{
     "capability_slug": "video-compliance",
@@ -41,7 +45,7 @@ registered · `401` missing/invalid key.
 ## Poll
 
 ```bash
-curl https://<gateway>/api/v1/tasks/42 -H "X-API-Key: cap_xxxxxxxxxxxx"
+curl https://<gateway>/api/v1/tasks/42 -H "apikey: cap_xxxxxxxxxxxx"
 ```
 
 - `status`: `pending` → `running` → `completed` | `failed`
@@ -61,7 +65,7 @@ never double-execute a GPU job:
 
 ```bash
 curl -X POST https://<gateway>/api/v1/tasks \
-  -H "X-API-Key: cap_xxxxxxxxxxxx" \
+  -H "apikey: cap_xxxxxxxxxxxx" \
   -H "Idempotency-Key: meeting-2026-12-01-room3" \
   -d '{...}'
 ```
@@ -76,13 +80,14 @@ blocked.
 ## Large files: presigned direct upload
 
 Meeting videos should not transit the platform. Request a presigned PUT URL
-and upload straight to object storage (S3-compatible: Aliyun OSS / Tencent
-COS / MinIO):
+(AWS Signature V4) and upload straight to object storage. The signing math is
+verified against AWS S3; other S3-compatible stores have not been integration
+tested yet.
 
 ```bash
 # 1. get a presigned upload URL (returns 503 if storage is not configured)
 curl -X POST https://<gateway>/api/v1/uploads \
-  -H "X-API-Key: cap_xxxxxxxxxxxx" \
+  -H "apikey: cap_xxxxxxxxxxxx" \
   -d '{"filename": "meeting-room-3.mp4"}'
 # -> { "storage_uri": "s3://bucket/cap-uploads/k1/.../meeting-room-3.mp4",
 #      "upload_url": "https://bucket.<endpoint>/...?X-Amz-Signature=...", ... }
@@ -94,6 +99,10 @@ curl -X POST https://<gateway>/api/v1/tasks ... \
   -d '{"capability_slug": "video-compliance",
        "request": {"video_url": "s3://bucket/cap-uploads/k1/.../meeting-room-3.mp4"}}'
 ```
+
+> **Preview.** Capabilities cannot fetch `s3://` references yet (no read
+> hand-off from the platform to the backend). Until it lands, pass an
+> HTTP(S) URL your backend can download.
 
 ## Callback (optional webhook)
 
@@ -108,20 +117,35 @@ Header `X-CAP-Signature: sha256=<hex>` = HMAC-SHA256 over the raw body with
 the platform callback secret — verify it before trusting the payload. The
 callback is best-effort (no retry); polling remains the fallback.
 
-`callback_url` must be an absolute http(s) URL on public infrastructure —
-private, loopback and link-local addresses (including cloud metadata IPs)
-are rejected at submit time.
+`callback_url` must be an absolute http(s) URL. Private, loopback and
+link-local addresses are rejected at submit time, so callbacks to hosts on
+an internal network are not supported yet — poll instead.
 
 ## Sync calls still work
 
 `POST https://<gateway>/api/<capability-slug>/...` with the same API key —
 use it for short tasks; switch to `/api/v1/tasks` when calls run minutes.
 
+## Timeouts, restarts and concurrency
+
+- `timeout_s` is the whole-job budget and also the budget of the single
+  upstream call the task makes (default 3600s). Set it generously: frame
+  extraction plus inference is minutes per video. Exceeding it fails the
+  attempt with `timed out after Ns`.
+- A task in progress sends a heartbeat while it runs, so long tasks are
+  never mistaken for lost ones.
+- Worker restart (platform deploy): running tasks are put back in the queue
+  within seconds and start again from the beginning.
+- Worker crash: its tasks are recovered within about 5 minutes and start
+  again from the beginning. A request already sent to the GPU may still run
+  to completion on the backend — the platform cannot cancel inference.
+- Each backend (a GPU card, a cloud instance) runs at most `max_concurrency`
+  tasks at once; further tasks wait in the queue. This cap applies to the
+  task protocol only — sync calls are not limited by it.
+
 ## Rules of the road
 
 - Don't embed backend URLs in requests — the platform resolves them from its
   registry (caller-supplied URLs are ignored).
-- Long tasks: set `timeout_s` generously (frame extraction + inference is
-  minutes per video); the default is 3600s.
 - The queue is the fairness mechanism: bursts queue instead of stacking on
   one GPU. Watch `queue_position` rather than hammering resubmits.

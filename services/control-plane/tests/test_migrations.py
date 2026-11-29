@@ -79,3 +79,69 @@ def test_migration_column_parity_with_orm(tmp_path, monkeypatch):
                 f"{table}: migration-only={migrated_cols - orm_cols}, "
                 f"orm-only={orm_cols - migrated_cols}"
             )
+            # explicit indexes too: a constraint that lives only in the migration
+            # is invisible to create_all-based tests (and vice versa)
+            migrated_idx = {
+                row[1]
+                for row in conn.execute(f"PRAGMA index_list({table})").fetchall()
+                if row[3] == "c"  # origin 'c' = CREATE INDEX
+            }
+            orm_idx = {i.name for i in model.__table__.indexes}
+            assert migrated_idx == orm_idx, (
+                f"{table}: migration-only={migrated_idx - orm_idx}, "
+                f"orm-only={orm_idx - migrated_idx}"
+            )
+
+
+def test_upgrade_backfills_primary_backend_for_existing_capabilities(tmp_path, monkeypatch):
+    """Capabilities registered before the backend registry must become
+    task-capable on upgrade; capabilities that already have a backend row
+    are left untouched."""
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from app.models import Capability
+
+    db = tmp_path / "backfill.db"
+    monkeypatch.setenv("CAP_DATABASE_URL", f"sqlite+aiosqlite:///{db}")
+    cfg = _alembic_config(db)
+    command.upgrade(cfg, "0008")  # schema before the backfill
+
+    engine = sa.create_engine(f"sqlite:///{db}")
+    with engine.begin() as conn:
+        legacy_id = conn.execute(
+            Capability.__table__.insert().values(
+                slug="legacy", display_name="Legacy", category="cv",
+                upstream_service="legacy-svc", upstream_port=3000,
+            )
+        ).inserted_primary_key[0]
+        kept_id = conn.execute(
+            Capability.__table__.insert().values(
+                slug="kept", display_name="Kept", category="cv",
+                upstream_service="kept-svc", upstream_port=3001,
+            )
+        ).inserted_primary_key[0]
+        conn.execute(
+            sa.text(
+                "INSERT INTO capability_backends (capability_id, name, kind, zone, address, "
+                "port, max_concurrency, weight, enabled, healthy, created_at) VALUES "
+                "(:cap, 'primary', 'k8s_service', 'local', 'custom-svc', 9000, 2, 100, 1, 1, :now)"
+            ),
+            {"cap": kept_id, "now": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")},
+        )
+
+    command.upgrade(cfg, "head")
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT capability_id, name, kind, address, port, max_concurrency, call_path "
+                "FROM capability_backends ORDER BY capability_id"
+            )
+        ).all()
+    engine.dispose()
+
+    assert (legacy_id, "primary", "k8s_service", "legacy-svc", 3000, 1, "/predict") in rows
+    assert (kept_id, "primary", "k8s_service", "custom-svc", 9000, 2, "/predict") in rows
+    assert len(rows) == 2

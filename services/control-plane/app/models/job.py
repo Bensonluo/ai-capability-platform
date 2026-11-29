@@ -9,7 +9,7 @@ backend has spare in-flight capacity (per-card concurrency gate).
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,6 +22,10 @@ class AsyncJob(TimestampMixin, Base):
     """Platform async job (generic, not business-bound)."""
 
     __tablename__ = "async_jobs"
+    # One live task per (API key, Idempotency-Key); NULL keys never collide.
+    __table_args__ = (
+        Index("uq_task_idempotency", "api_key_id", "idempotency_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     job_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)

@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     default_task_timeout_s: int = 3600
     default_task_max_attempts: int = 3
 
+    # Jobs one control-plane replica may run at once (per-backend caps still
+    # apply on top); long jobs each occupy one slot
+    worker_max_inflight: int = 8
+
     # S3-compatible object store for presigned direct uploads (empty = the
     # upload API returns 503). Works with MinIO / Aliyun OSS / Tencent COS.
     object_store_endpoint: str = ""  # e.g. oss-cn-hangzhou.aliyuncs.com

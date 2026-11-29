@@ -1,7 +1,8 @@
 """Business-facing task protocol: submit / poll / list, API-key authenticated.
 
-The lowest-friction async contract for upstream callers: same API key as the
-gateway (X-API-Key), base URL swap only. The platform resolves the capability's
+The lowest-friction async contract for upstream callers: the same `apikey`
+header and API key as the gateway, base URL swap only (X-API-Key is accepted
+as an alias). The platform resolves the capability's
 backend pool, enforces per-backend concurrency, retries transient failures and
 optionally calls back on terminal state. Payload URLs from callers are never
 trusted — backend addresses come from the registry.
@@ -13,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_month_counter
@@ -70,20 +72,24 @@ def validate_callback_url(url: str) -> str:
 
 
 async def require_api_key(
+    apikey: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> ApiKey:
-    """Same credentials business callers use at the gateway (X-API-Key header)."""
-    if not x_api_key:
+    """Business caller credentials: the `apikey` header the gateway already
+    reads, so moving from the sync route to /tasks is a base URL change only.
+    X-API-Key is accepted as an alias."""
+    presented = apikey or x_api_key
+    if not presented:
         raise HTTPException(
             status_code=401,
-            detail="X-API-Key header required",
+            detail="apikey header required",
             headers={"WWW-Authenticate": "ApiKey"},
         )
     key = (
         await db.scalars(
             select(ApiKey).where(
-                ApiKey.key_hash == hash_key(x_api_key),
+                ApiKey.key_hash == hash_key(presented),
                 ApiKey.status == ApiKeyStatus.active,
             )
         )
@@ -176,6 +182,25 @@ async def _reject_if_over_budget(db: AsyncSession, tenant_id: int | None) -> Non
         )
 
 
+async def _find_idempotent(db: AsyncSession, api_key_id: int, idempotency_key: str) -> AsyncJob | None:
+    return (
+        await db.scalars(
+            select(AsyncJob).where(
+                AsyncJob.job_type == TASK_JOB_TYPE,
+                AsyncJob.api_key_id == api_key_id,
+                AsyncJob.idempotency_key == idempotency_key,
+            )
+        )
+    ).first()
+
+
+async def _replay(db: AsyncSession, prior: AsyncJob) -> TaskOut:
+    """Return the original task for an idempotent replay."""
+    cap = await db.get(Capability, prior.capability_id) if prior.capability_id else None
+    slug = cap.slug if cap else (prior.payload or {}).get("capability_slug", "")
+    return TaskOut.from_job(prior, slug, queue_position=await _queue_position(db, prior))
+
+
 @router.post("", status_code=201, response_model=TaskOut)
 async def submit_task(
     body: TaskCreate,
@@ -195,7 +220,10 @@ async def submit_task(
             status_code=422,
             detail="capability has no registered backend (register one via the backends API)",
         )
-    workspace_id = key.workspace_id
+    # Plain values up front: a rollback (idempotency race below) expires every
+    # object in the session, and touching an expired attribute outside an
+    # await raises in async SQLAlchemy.
+    api_key_id, key_prefix, workspace_id = key.id, key.key_prefix, key.workspace_id
     # tenant resolved from the key's workspace (keys are workspace-scoped)
     from app.models import Workspace
 
@@ -205,21 +233,9 @@ async def submit_task(
     # Idempotent submit: same (API key, Idempotency-Key) returns the original
     # task — client retries never double-execute a GPU job.
     if idempotency_key:
-        prior = (
-            await db.scalars(
-                select(AsyncJob).where(
-                    AsyncJob.job_type == TASK_JOB_TYPE,
-                    AsyncJob.api_key_id == key.id,
-                    AsyncJob.idempotency_key == idempotency_key,
-                )
-            )
-        ).first()
+        prior = await _find_idempotent(db, api_key_id, idempotency_key)
         if prior is not None:
-            cap0 = await db.get(Capability, prior.capability_id) if prior.capability_id else None
-            slug0 = cap0.slug if cap0 else (prior.payload or {}).get("capability_slug", "")
-            return TaskOut.from_job(
-                prior, slug0, queue_position=await _queue_position(db, prior)
-            )
+            return await _replay(db, prior)
 
     await _reject_if_over_budget(db, tenant_id)
     settings = get_settings()
@@ -227,19 +243,30 @@ async def submit_task(
         job_type=TASK_JOB_TYPE,
         status="pending",
         payload={"capability_slug": cap.slug, "request": body.request},
-        created_by=f"key:{key.key_prefix}",
+        created_by=f"key:{key_prefix}",
         capability_id=cap.id,
         tenant_id=tenant_id,
         workspace_id=workspace_id,
-        api_key_prefix=key.key_prefix,
+        api_key_prefix=key_prefix,
         max_attempts=body.max_attempts or settings.default_task_max_attempts,
         timeout_s=body.timeout_s or settings.default_task_timeout_s,
         callback_url=validate_callback_url(body.callback_url) if body.callback_url else None,
-        api_key_id=key.id,
+        api_key_id=api_key_id,
         idempotency_key=idempotency_key,
     )
     db.add(job)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # A concurrent request carrying the same Idempotency-Key inserted
+        # first (unique index); return its task instead of a 500.
+        await db.rollback()
+        if not idempotency_key:
+            raise
+        prior = await _find_idempotent(db, api_key_id, idempotency_key)
+        if prior is None:
+            raise
+        return await _replay(db, prior)
     await db.refresh(job)
     return TaskOut.from_job(job, cap.slug, queue_position=await _queue_position(db, job))
 

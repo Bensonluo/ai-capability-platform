@@ -5,10 +5,13 @@ job_type. Claim-time backend assignment enforces per-backend concurrency
 (a GPU card never exceeds max_concurrency in-flight tasks). Transient
 failures retry with exponential backoff; exhausting max_attempts
 dead-letters the job (status=failed). Terminal states fire the optional
-HMAC-signed callback webhook.
+HMAC-signed callback webhook. Running jobs heartbeat (claimed_at) so the
+reaper only recovers jobs whose worker is gone, and every state write is
+conditional on still owning the job.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -18,9 +21,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import AsyncJob, Capability, UsageEvent
 from app.services.backends import backend_url, pick_backend
 
@@ -30,10 +34,16 @@ log = logging.getLogger("job_worker")
 # job.progress and commit; exceptions mark the job failed (retryable)
 HANDLERS: dict[str, Callable[[AsyncSession, AsyncJob], Awaitable[dict]]] = {}
 
-REQUEST_TIMEOUT_S = 120.0  # async jobs allow long per-item upstream calls
+CONNECT_TIMEOUT_S = 10.0  # unreachable backends must fail fast, not hold a slot
+REQUEST_TIMEOUT_S = 120.0  # per-call default for handlers without a job-level budget
 DEFAULT_JOB_TIMEOUT_S = 3600  # whole-job budget (video-sized tasks)
 BACKOFF_BASE_S = 5.0  # exponential backoff base: 5s, 10s, 20s, ...
-RECLAIM_AFTER_S = 1800.0  # running jobs older than this are re-pended (crash recovery)
+# Liveness protocol: a running job refreshes claimed_at every heartbeat; the
+# reaper re-pends running jobs silent for longer than the reclaim window, so
+# a crashed worker's job is recovered while live long jobs are never touched.
+HEARTBEAT_INTERVAL_S = 60.0
+RECLAIM_AFTER_S = 300.0  # several missed heartbeats
+INTERRUPTED_RETRY_DELAY_S = 15.0  # requeue delay after a worker shutdown mid-job
 RESULT_MAX_BYTES = 256_000  # job.result size cap (huge upstream bodies bloat the row)
 
 # Retry only infrastructure/upstream failures; ValueError/TypeError are
@@ -61,9 +71,16 @@ def backoff_delay_s(attempts: int) -> float:
     return BACKOFF_BASE_S * (2 ** max(attempts - 1, 0))
 
 
-async def _post_json(url: str, payload: dict, headers: dict | None = None) -> httpx.Response:
-    """Upstream call seam (tests monkeypatch this)."""
-    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
+async def _post_json(
+    url: str, payload: dict, headers: dict | None = None, timeout_s: float | None = None
+) -> httpx.Response:
+    """Upstream call seam (tests monkeypatch this).
+
+    timeout_s is the read/write budget for the whole call — long inference
+    passes its job budget here; connect always fails fast.
+    """
+    budget = timeout_s or REQUEST_TIMEOUT_S
+    async with httpx.AsyncClient(timeout=httpx.Timeout(budget, connect=CONNECT_TIMEOUT_S)) as client:
         return await client.post(url, json=payload, headers=headers or {})
 
 
@@ -72,30 +89,33 @@ async def _post_json(url: str, payload: dict, headers: dict | None = None) -> ht
 async def claim_next_job(session: AsyncSession, now: datetime | None = None) -> int | None:
     """Claim the next runnable job; returns its id (assigned backend stored).
 
-    Candidates are scanned oldest-first; a capability job is claimable only
-    when some healthy backend has spare in-flight capacity, so one GPU card
-    can never receive more than its max_concurrency concurrent tasks. The
-    pick takes a row lock (pick_backend for_update=True) so concurrent
-    replicas serialize claims; the job UPDATE is additionally guarded by
+    Candidates are the oldest runnable job of each capability (admin jobs
+    count as one group), so a capability whose backends are down cannot
+    starve the others by filling the scan window. Scanned oldest-first; a
+    capability job is claimable only when some healthy backend has spare
+    in-flight capacity, so one GPU card can never receive more than its
+    max_concurrency concurrent tasks. The pick takes a row lock
+    (pick_backend for_update=True) so concurrent control-plane replicas
+    serialize claims; the job UPDATE is additionally guarded by
     status='pending' (optimistic lock). Admin jobs without capability_id
     bypass the gate.
     """
     now = now or datetime.now(UTC)
-    ids = (
+    ids = sorted(
         await session.scalars(
-            select(AsyncJob.id)
+            select(func.min(AsyncJob.id))
             .where(AsyncJob.status == "pending")
             .where(or_(AsyncJob.next_retry_at.is_(None), AsyncJob.next_retry_at <= now))
-            .order_by(AsyncJob.id)
-            .limit(200)
+            .group_by(AsyncJob.capability_id)
         )
-    ).all()
+    )
     for job_id in ids:
         job = await session.get(AsyncJob, job_id)
         backend_id = None
         if job.capability_id is not None:
             backend = await pick_backend(session, job.capability_id, for_update=True)
             if backend is None:
+                await session.rollback()  # release backend row locks before the next candidate
                 continue  # capability at capacity or no healthy backend
             backend_id = backend.id
         r = await session.execute(
@@ -301,12 +321,17 @@ async def handle_capability_call(db: AsyncSession, job: AsyncJob) -> dict:
         raise RuntimeError(f"no healthy backend available for '{slug}'")
 
     headers = {"X-Consumer-Name": job.api_key_prefix} if job.api_key_prefix else {}
-    resp = await _post_json(backend_url(backend), request, headers)
+    # The upstream HTTP budget follows the job budget; otherwise every call
+    # longer than the per-item default would be killed and retried.
+    budget_s = float(job.timeout_s or DEFAULT_JOB_TIMEOUT_S)
+    resp = await _post_json(backend_url(backend), request, headers, timeout_s=budget_s)
     if resp.status_code >= 500:
-        raise RuntimeError(f"upstream HTTP {resp.status_code}")  # retryable
+        raise RuntimeError(f"upstream HTTP {resp.status_code}: {resp.text[:200]}")  # retryable
     if resp.status_code >= 400:
         # caller error (bad params) — permanent, retrying only burns attempts
-        raise ValueError(f"upstream rejected the request: HTTP {resp.status_code}")
+        raise ValueError(
+            f"upstream rejected the request: HTTP {resp.status_code}: {resp.text[:200]}"
+        )
     return resp.json()
 
 
@@ -315,13 +340,41 @@ register_handler("capability_call", handle_capability_call)
 
 # ---- Worker ----
 
+async def _cancel_and_wait(task: asyncio.Task) -> None:
+    """Cancel a child task and swallow its outcome."""
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):  # outcome is not needed here
+        await task
+
+
 async def _run_handler(session_factory, job_id: int, handler) -> dict:
     async with session_factory() as session:
         job = await session.get(AsyncJob, job_id)
+        await session.commit()  # release the read transaction before long upstream waits
         return await handler(session, job)
 
 
-async def _mark_terminal_failure(session_factory, job_id: int, error: str, retryable: bool) -> None:
+async def _update_if_owned(session_factory, job_id: int, attempts: int, **values) -> int:
+    """Conditional state transition: applies only while the calling worker still
+    owns the job (status running, same attempt number). A run that was
+    reclaimed in the meantime can no longer overwrite the job's state."""
+    async with session_factory() as session:
+        r = await session.execute(
+            update(AsyncJob)
+            .where(
+                AsyncJob.id == job_id,
+                AsyncJob.status == "running",
+                AsyncJob.attempts == attempts,
+            )
+            .values(**values)
+        )
+        await session.commit()
+    return r.rowcount
+
+
+async def _mark_terminal_failure(
+    session_factory, job_id: int, attempts: int, error: str, retryable: bool
+) -> None:
     """Record a failed attempt; retry (pending + backoff) or dead-letter.
 
     Dead-lettered jobs (status=failed, error kept) are the V1 dead-letter
@@ -329,30 +382,95 @@ async def _mark_terminal_failure(session_factory, job_id: int, error: str, retry
     """
     async with session_factory() as session:
         job = await session.get(AsyncJob, job_id)
-        attempts = job.attempts
         max_attempts = job.max_attempts
-        if retryable and attempts < max_attempts:
-            delay = backoff_delay_s(attempts)
-            job.status = "pending"
-            job.error = f"attempt {attempts}/{max_attempts} failed: {error}"
-            job.next_retry_at = datetime.now(UTC) + timedelta(seconds=delay)
-            job.backend_id = None  # re-pick on the next claim
-            job.claimed_at = None
+        callback_url = job.callback_url
+
+    if retryable and attempts < max_attempts:
+        delay = backoff_delay_s(attempts)
+        applied = await _update_if_owned(
+            session_factory,
+            job_id,
+            attempts,
+            status="pending",
+            error=f"attempt {attempts}/{max_attempts} failed: {error}",
+            next_retry_at=datetime.now(UTC) + timedelta(seconds=delay),
+            backend_id=None,  # re-pick on the next claim
+            claimed_at=None,
+        )
+        if applied:
             log.warning(
                 "job %s attempt %d/%d failed, retrying in %.0fs: %s",
                 job_id, attempts, max_attempts, delay, error,
             )
-        else:
-            job.status = "failed"
-            job.error = error
-            job.finished_at = datetime.now(UTC)
-            job.next_retry_at = None
-            log.error("job %s dead-lettered after %d attempt(s): %s", job_id, attempts, error)
-        terminal = job.status == "failed"
-        callback_url = job.callback_url
-        await session.commit()
-    if terminal and callback_url:
+        return
+
+    applied = await _update_if_owned(
+        session_factory,
+        job_id,
+        attempts,
+        status="failed",
+        error=error,
+        finished_at=datetime.now(UTC),
+        next_retry_at=None,
+    )
+    if not applied:
+        return
+    log.error("job %s dead-lettered after %d attempt(s): %s", job_id, attempts, error)
+    if callback_url:
         await _fire_callback(session_factory, job_id, callback_url)
+
+
+async def _heartbeat_loop(
+    session_factory, job_id: int, attempts: int, lost: asyncio.Event
+) -> None:
+    """Refresh claimed_at while the job runs so the reaper leaves it alone.
+
+    Sets `lost` once this worker no longer owns the job (reclaimed and
+    re-claimed elsewhere); the caller then abandons its run.
+    """
+    while True:
+        await asyncio.sleep(HEARTBEAT_INTERVAL_S)
+        try:
+            async with session_factory() as session:
+                r = await session.execute(
+                    update(AsyncJob)
+                    .where(
+                        AsyncJob.id == job_id,
+                        AsyncJob.status == "running",
+                        AsyncJob.attempts == attempts,
+                    )
+                    .values(claimed_at=datetime.now(UTC))
+                )
+                await session.commit()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("heartbeat failed for job %s", job_id, exc_info=True)
+            continue
+        if r.rowcount == 0:
+            log.warning("job %s is no longer owned by this worker; abandoning its run", job_id)
+            lost.set()
+            return
+
+
+async def _requeue_interrupted(session_factory, job_id: int, attempts: int) -> None:
+    """Worker shutdown mid-job: put it straight back into the queue instead of
+    waiting out the reclaim window (best effort)."""
+    try:
+        applied = await _update_if_owned(
+            session_factory,
+            job_id,
+            attempts,
+            status="pending",
+            backend_id=None,
+            claimed_at=None,
+            next_retry_at=datetime.now(UTC) + timedelta(seconds=INTERRUPTED_RETRY_DELAY_S),
+            error=f"interrupted by worker shutdown (attempt {attempts})",
+        )
+        if applied:
+            log.info("job %s requeued after worker shutdown", job_id)
+    except Exception:  # noqa: BLE001 — the reclaim window still recovers the job
+        log.warning("job %s could not be requeued on shutdown; reclaim applies", job_id)
 
 
 async def _fire_callback(session_factory, job_id: int, callback_url: str) -> None:
@@ -390,72 +508,159 @@ async def _fire_callback(session_factory, job_id: int, callback_url: str) -> Non
         log.exception("callback failed for job %s (url=%s)", job_id, callback_url)
 
 
-async def run_worker_tick(session_factory) -> int | None:
-    """Claim and run one job; None when idle. Stale running jobs are reaped first."""
-    async with session_factory() as session:
-        await reclaim_stale_jobs(session)
-        job_id = await claim_next_job(session)
-    if job_id is None:
-        return None
+async def execute_job(session_factory, job_id: int) -> int:
+    """Run one already-claimed job to completion under its time budget.
 
+    The handler and its heartbeat run as child tasks: the heartbeat keeps the
+    job safe from the reaper, and every state write is conditional on this
+    worker still owning the job. On cancellation (worker shutdown) the job is
+    requeued.
+    """
     async with session_factory() as session:
         job = await session.get(AsyncJob, job_id)
-        job_type = job.job_type
+        job_type, attempts = job.job_type, job.attempts
         timeout_s = float(job.timeout_s or DEFAULT_JOB_TIMEOUT_S)
         callback_url = job.callback_url
         handler = HANDLERS.get(job_type)
 
     if handler is None:
         await _mark_terminal_failure(
-            session_factory, job_id, f"no handler registered for job_type '{job_type}'",
+            session_factory,
+            job_id,
+            attempts,
+            f"no handler registered for job_type '{job_type}'",
             retryable=False,
         )
         return job_id
 
+    lost = asyncio.Event()
+    heartbeat = asyncio.create_task(_heartbeat_loop(session_factory, job_id, attempts, lost))
+    run = asyncio.create_task(_run_handler(session_factory, job_id, handler))
+    lost_wait = asyncio.create_task(lost.wait())
     t0 = time.perf_counter()
     try:
-        result = await asyncio.wait_for(
-            _run_handler(session_factory, job_id, handler), timeout=timeout_s
+        done, _pending = await asyncio.wait(
+            {run, lost_wait}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED
         )
+        if run in done:
+            result = run.result()  # handler exceptions propagate to the except clause
+        elif lost_wait in done:
+            await _cancel_and_wait(run)
+            return job_id
+        else:
+            await _cancel_and_wait(run)
+            log.warning("job %s (%s) timed out after %.0fs", job_id, job_type, timeout_s)
+            await _mark_terminal_failure(
+                session_factory, job_id, attempts,
+                f"timed out after {timeout_s:.0f}s", retryable=True,
+            )
+            return job_id
     except asyncio.CancelledError:
+        await _cancel_and_wait(run)
+        await _requeue_interrupted(session_factory, job_id, attempts)
         raise
-    except TimeoutError:
-        log.warning("job %s (%s) timed out after %.0fs", job_id, job_type, timeout_s)
-        await _mark_terminal_failure(
-            session_factory, job_id, f"timed out after {timeout_s:.0f}s", retryable=True
-        )
-        return job_id
     except Exception as e:
-        log.exception("job %s (%s) failed", job_id, job_type)
         retryable = isinstance(e, RETRYABLE_EXCEPTIONS)
-        await _mark_terminal_failure(session_factory, job_id, str(e)[:2000], retryable=retryable)
+        message = (
+            f"upstream timed out after {timeout_s:.0f}s"
+            if isinstance(e, httpx.TimeoutException)
+            else str(e)[:2000]
+        )
+        if retryable:
+            log.exception("job %s (%s) failed", job_id, job_type)
+        # permanent errors are reported by _mark_terminal_failure (no stack trace)
+        await _mark_terminal_failure(session_factory, job_id, attempts, message, retryable)
         return job_id
+    finally:
+        heartbeat.cancel()
+        lost_wait.cancel()
 
-    async with session_factory() as session:
-        job = await session.get(AsyncJob, job_id)
-        job.status = "completed"
-        job.result = _cap_result(result)
-        job.progress = 1.0
-        job.finished_at = datetime.now(UTC)
-        job.next_retry_at = None
-        await session.commit()
+    applied = await _update_if_owned(
+        session_factory,
+        job_id,
+        attempts,
+        status="completed",
+        result=_cap_result(result),
+        progress=1.0,
+        finished_at=datetime.now(UTC),
+        next_retry_at=None,
+        error=None,
+    )
+    if applied != 1:
+        log.warning("job %s finished but is no longer owned by this worker; result discarded", job_id)
+        return job_id
     log.info("job %s (%s) completed in %.1fs", job_id, job_type, time.perf_counter() - t0)
     if callback_url:
         await _fire_callback(session_factory, job_id, callback_url)
     return job_id
 
 
-async def worker_loop(session_factory, interval_s: float = 2.0) -> None:
-    """Resident loop (lifespan); one job per tick, queue gauges refreshed."""
-    while True:
-        try:
-            await run_worker_tick(session_factory)
-            try:
-                from app.metrics import refresh_job_gauges
+async def claim_with_reap(session_factory) -> int | None:
+    """Reap stale running jobs, then claim the next runnable one."""
+    async with session_factory() as session:
+        await reclaim_stale_jobs(session)
+        return await claim_next_job(session)
 
-                await refresh_job_gauges(session_factory)
-            except ImportError:  # metrics optional
-                pass
-        except Exception:
-            log.exception("worker tick error")
-        await asyncio.sleep(interval_s)
+
+async def run_worker_tick(session_factory) -> int | None:
+    """Claim one job and run it to completion (blocking); None when idle."""
+    job_id = await claim_with_reap(session_factory)
+    if job_id is None:
+        return None
+    return await execute_job(session_factory, job_id)
+
+
+def _reap_finished(running: set[asyncio.Task]) -> None:
+    for task in [t for t in running if t.done()]:
+        running.discard(task)
+        if task.cancelled():
+            continue
+        exc = task.exception()
+        if exc is not None:
+            log.error("job task raised: %s", exc, exc_info=exc)
+
+
+async def _refresh_gauges(session_factory) -> None:
+    try:
+        from app.metrics import refresh_job_gauges
+
+        await refresh_job_gauges(session_factory)
+    except ImportError:  # metrics optional
+        pass
+    except Exception:
+        log.warning("queue gauge refresh failed", exc_info=True)
+
+
+async def worker_loop(
+    session_factory, interval_s: float = 2.0, max_inflight: int | None = None
+) -> None:
+    """Resident dispatcher (lifespan): claims while a slot is free and runs each
+    job as its own task, so one long job never blocks the others.
+
+    max_inflight bounds this replica's concurrent jobs; the claim-time gate
+    still bounds each backend's. Queue gauges refresh from this loop, which
+    is never blocked by a running job.
+    """
+    limit = max_inflight or get_settings().worker_max_inflight
+    running: set[asyncio.Task] = set()
+    try:
+        while True:
+            _reap_finished(running)
+            if len(running) < limit:
+                try:
+                    job_id = await claim_with_reap(session_factory)
+                except Exception:
+                    log.exception("claim failed")
+                    job_id = None
+                if job_id is not None:
+                    running.add(asyncio.create_task(execute_job(session_factory, job_id)))
+                    continue  # fill the next free slot right away
+            await _refresh_gauges(session_factory)
+            await asyncio.sleep(interval_s)
+    finally:
+        # Worker shutdown: cancel children (each requeues its job), then let
+        # their cancellation handlers finish.
+        for task in running:
+            task.cancel()
+        if running:
+            await asyncio.wait(running, timeout=30)

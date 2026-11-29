@@ -1,5 +1,6 @@
 """Application factory."""
 
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -70,11 +71,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     prober_task = asyncio.create_task(
         backend_prober_loop(factory, interval_s=float(_settings().prober_interval_s))
     )
+    # Application loggers (worker, backends, usage) have no handler under
+    # uvicorn; route them to stderr so claims, completions and reclaims are
+    # visible. uvicorn's own loggers do not propagate, so nothing is doubled.
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
     try:
         yield
     finally:
         worker_task.cancel()
         prober_task.cancel()
+        # Let the worker finish its shutdown handling (cancel children, requeue
+        # their jobs) before the process goes away.
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker_task
+        with contextlib.suppress(asyncio.CancelledError):
+            await prober_task
 
 
 def create_app() -> FastAPI:

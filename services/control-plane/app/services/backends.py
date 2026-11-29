@@ -9,6 +9,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import func, select
@@ -124,10 +125,19 @@ async def ensure_primary_backend(
 
 
 def backend_url(backend: CapabilityBackend) -> str:
-    """Direct call URL for a backend (worker/adapter path, bypassing gateway)."""
+    """Direct call URL for a backend (worker/prober path, bypassing the gateway).
+
+    k8s_service -> http://<service>:<port><call_path>.
+    http_endpoint -> the registered address verbatim when it already carries a
+    path; otherwise call_path is appended (a bare origin such as
+    http://host:8000 is not an inference endpoint by itself).
+    """
+    path = backend.call_path or "/predict"
     if backend.kind == BackendKind.http_endpoint:
-        return backend.address
-    return f"http://{backend.address}:{backend.port}"
+        if urlsplit(backend.address).path not in ("", "/"):
+            return backend.address
+        return backend.address.rstrip("/") + path
+    return f"http://{backend.address}:{backend.port}{path}"
 
 
 async def probe_once(backend: CapabilityBackend, timeout_s: float = 5.0) -> bool:

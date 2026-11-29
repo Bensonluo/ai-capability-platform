@@ -2,10 +2,11 @@
 
 Registering one row = mounting one execution point (local GPU pod via its
 K8s Service, or a rented cloud GPU via its HTTP endpoint) into the
-capability's routing pool. Sync gateway routes only use k8s_service
-backends (APISIX targets in-cluster Services); http_endpoint backends are
-served through the platform adapter for async task traffic and probed by
-the control-plane health loop.
+capability's routing pool. Async task traffic calls the backend directly
+(`call_path` is its inference endpoint); sync gateway traffic only follows
+k8s_service backends (APISIX targets in-cluster Services) — http_endpoint
+capabilities need the per-capability adapter Service instead. The
+control-plane health loop probes http_endpoint backends.
 """
 
 import re
@@ -13,7 +14,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,8 @@ router = APIRouter(
 
 # DNS-1123 label: lowercase alphanumeric plus '-', <=63 chars
 _DNS = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+# absolute path, no query/fragment/whitespace
+_CALL_PATH = re.compile(r"^/[^\s?#]*$")
 
 
 class BackendCreate(BaseModel):
@@ -42,6 +45,16 @@ class BackendCreate(BaseModel):
     max_concurrency: int = Field(default=1, ge=1, le=64)
     weight: int = Field(default=100, ge=0, le=1000)
     enabled: bool = True
+    # Request path of the inference endpoint (platform shell convention: /predict)
+    call_path: str = Field(default="/predict", min_length=1, max_length=200)
+
+    @field_validator("call_path")
+    @classmethod
+    def _call_path_is_absolute(cls, v: str) -> str:
+        v = v.strip()
+        if not _CALL_PATH.fullmatch(v):
+            raise ValueError("call_path must be an absolute path without query or fragment")
+        return v
 
     def normalized_address(self) -> str:
         a = self.address.strip()
@@ -67,6 +80,7 @@ class BackendOut(BaseModel):
     weight: int
     enabled: bool
     healthy: bool
+    call_path: str
     last_check_at: datetime | None
     last_ok_at: datetime | None
 
@@ -79,6 +93,15 @@ class BackendUpdate(BaseModel):
     enabled: bool | None = None
     # Manual override for ops; the prober overwrites it for http_endpoint
     healthy: bool | None = None
+    call_path: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("call_path")
+    @classmethod
+    def _call_path_is_absolute(cls, v: str) -> str:
+        v = v.strip()
+        if not _CALL_PATH.fullmatch(v):
+            raise ValueError("call_path must be an absolute path without query or fragment")
+        return v
 
 
 async def _load_capability(db: AsyncSession, slug: str) -> Capability:
@@ -117,6 +140,7 @@ async def create_backend(slug: str, body: BackendCreate, db: AsyncSession = DbSe
         max_concurrency=body.max_concurrency,
         weight=body.weight,
         enabled=body.enabled,
+        call_path=body.call_path,
     )
     db.add(backend)
     db.add(
@@ -165,6 +189,9 @@ async def update_backend(
     if body.healthy is not None:
         backend.healthy = body.healthy
         changed["healthy"] = body.healthy
+    if body.call_path is not None:
+        backend.call_path = body.call_path
+        changed["call_path"] = body.call_path
     if not changed:
         raise HTTPException(status_code=422, detail="no fields to update")
     db.add(
